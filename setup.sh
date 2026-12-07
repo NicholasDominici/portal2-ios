@@ -18,8 +18,8 @@
 # the macOS one is otherwise taken prebuilt from the same bundle.
 # P2_NO_METAL=1 skips it: the game then uses OpenGL.
 #
-# usage: ./setup.sh [--game portal2|hl2|portal1|mel|all] [--ios] [--puzzle-maker]
-#        ./setup.sh [--ios] ["/path/to/Portal 2" ["/path/to/depot_661"]]
+# usage: ./setup.sh [--game portal2|hl2|portal1|mel|all] [--ios] [--ipa] [--puzzle-maker]
+#        ./setup.sh [--ios] [--ipa] ["/path/to/Portal 2" ["/path/to/depot_661"]]
 #        ./setup.sh --game hl2 ["/path/to/Half-Life 2" ["/path/to/depot_224"]]
 #        ./setup.sh --game portal1 ["/path/to/Portal" ["/path/to/depot_404"]]
 #        ./setup.sh --game mel ["/path/to/Portal Stories Mel" ["/path/to/depot_317404"]]
@@ -59,6 +59,7 @@ REPO="$(cd "$(dirname "$0")" && pwd)"
 DEPS="${P2_DEPS:-$REPO/deps}"
 CONFIG="$REPO/config/local.json"
 IOS=0
+IPA=0
 DETECT=0
 PUZZLE_MAKER=0
 GAME_OPT=""
@@ -67,6 +68,7 @@ while [ $# -gt 0 ]; do
     a="$1"; shift
     case "$a" in
         --ios) IOS=1 ;;
+        --ipa) IOS=1; IPA=1 ;;
         --detect) DETECT=1 ;;
         --puzzle-maker) PUZZLE_MAKER=1 ;;
         --game) [ $# -gt 0 ] || { echo "--game needs a value: portal2, hl2, portal1, mel or all" >&2; exit 2; }
@@ -190,7 +192,7 @@ esac
 if [ $IOS = 1 ] && [ $DETECT = 0 ]; then   # --detect changes nothing: it needs no Xcode
     need xcodebuild "Install Xcode from the App Store, open it once, then: sudo xcode-select -s /Applications/Xcode.app"
     xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1 || die "no iOS SDK: install Xcode (not only the command line tools) and select it with xcode-select -s"
-    need xcodegen "brew install xcodegen"
+    [ $IPA = 1 ] || need xcodegen "brew install xcodegen"
     need cmake "brew install cmake"
     need ninja "brew install ninja"
 fi
@@ -779,7 +781,7 @@ fi
 
 # --- iOS identity (before writing the config) -----------------------------
 TEAM=""
-if [ $IOS = 1 ]; then
+if [ $IOS = 1 ] && [ $IPA = 0 ]; then
     step "Finding your Apple development team"
     CERT=$(security find-certificate -a -c "Apple Development" -p 2>/dev/null | awk '/BEGIN/{n++} n==1' || true)
     [ -n "$CERT" ] || die "no Apple Development certificate. In Xcode: Settings > Accounts, add your Apple ID
@@ -905,9 +907,9 @@ if [ $IOS = 1 ] && [ ${#IOS_SELECTED[@]} -gt 0 ]; then
     fi
     # P2_DEVICE picks the iPhone when several are connected; else the first one.
     DEVICE=${P2_DEVICE:-}
-    [ -n "$DEVICE" ] || DEVICE=$(xcrun devicectl list devices 2>/dev/null |
+    [ -n "$DEVICE" ] || [ "${IPA:-0}" = 1 ] || DEVICE=$(xcrun devicectl list devices 2>/dev/null |
         awk '/physical/ && / connected|available \(paired\)/ {for (i = 1; i <= NF; ++i) if ($i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$/) {print $i; exit}}')
-    [ -n "$DEVICE" ] || warn "no iPhone connected: a free account needs one registered for its first profile"
+    [ "${IPA:-0}" = 1 ] || [ -n "$DEVICE" ] || warn "no iPhone connected: a free account needs one registered for its first profile"
     # One identifier per game, or installing one app replaces the other (and
     # its data marker would skip the second copy): P2_BUNDLE_ID applies to all.
     IOS_IDS=$(for id in "${IOS_SELECTED[@]}"; do python3 tools/ios_bundle_id.py --game "$id"; done)
@@ -916,32 +918,47 @@ if [ $IOS = 1 ] && [ ${#IOS_SELECTED[@]} -gt 0 ]; then
   (P2_BUNDLE_ID, or the same ios_bundle_id in config/local.json): unset P2_BUNDLE_ID, give each game its own
   ios_bundle_id, or build one game with --game."
     IOS_APPS=()
+    IOS_IPAS=()
+    IOS_DATA_DIRS=()
     for id in "${IOS_SELECTED[@]}"; do
         game_info "$id"
-        BUNDLE_ID=$(python3 tools/ios_bundle_id.py --game "$id")
-        step "Getting a provisioning profile for $BUNDLE_ID ($TITLE)"
-        (cd ios/signing && P2_BUNDLE_ID="$BUNDLE_ID" xcodegen -q &&
-            xcodebuild -quiet -project P2Signing.xcodeproj -scheme Portal2 -destination generic/platform=iOS \
-                -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" build >/dev/null) \
-            || die "Xcode could not create a profile. Connect and unlock the iPhone, enable Developer Mode
+        if [ $IPA = 1 ]; then
+            IPA_OUT="$REPO/dist/$(printf '%s' "$TITLE" | tr -d ' ')-iOS-unsigned.ipa"
+            DATA_OUT="$REPO/dist/$(printf '%s' "$TITLE" | tr -d ' ')-Data"
+            step "Building unsigned $TITLE IPA for sideloading (about 10 minutes the first time)"
+            python3 tools/build_ios.py --game "$id" --target device --release --deps "$IOS_DEPS/device" \
+                --unsigned --ipa "$IPA_OUT"
+            step "Exporting companion $TITLE data folder ($DATA_OUT)"
+            python3 tools/package_ipa.py --game "$id" --export-data "$DATA_OUT"
+            IOS_APPS+=("$(eval "$(python3 tools/ios_game.py --game "$id" --target device)"; echo "$IOS_APP")")
+            IOS_IPAS+=("$IPA_OUT")
+            IOS_DATA_DIRS+=("$DATA_OUT")
+        else
+            BUNDLE_ID=$(python3 tools/ios_bundle_id.py --game "$id")
+            step "Getting a provisioning profile for $BUNDLE_ID ($TITLE)"
+            (cd ios/signing && P2_BUNDLE_ID="$BUNDLE_ID" xcodegen -q &&
+                xcodebuild -quiet -project P2Signing.xcodeproj -scheme Portal2 -destination generic/platform=iOS \
+                    -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" build >/dev/null) \
+                || die "Xcode could not create a profile. Connect and unlock the iPhone, enable Developer Mode
   (Settings > Privacy & Security), trust this Mac, then re-run."
-        step "Building the $TITLE iPhone app (about 10 minutes the first time)"
-        python3 tools/build_ios.py --game "$id" --target device --release --deps "$IOS_DEPS/device"
-        IOS_APPS+=("$(eval "$(python3 tools/ios_game.py --game "$id" --target device)"; echo "$IOS_APP")")
-        if [ -n "$DEVICE" ]; then
-            step "Installing $TITLE on the iPhone"
-            P2_DEVICE="$DEVICE" tools/ios_device.sh --game "$id" install
-            # The marker lives on the iPhone: a reinstalled app has an empty container.
-            # Older Portal 2 setups only left a local marker; trust it if the game folder is there.
-            OLD_MARK="build/ios/device/data-copied-$DEVICE"
-            SIZE="about 11.5 GB"; [ "$id" = hl2 ] && SIZE="about 10 GB"; [ "$id" = portal1 ] && SIZE="about 4 GB"
-            if P2_DEVICE="$DEVICE" tools/ios_device.sh --game "$id" has-data; then :
-            elif [ "$id" = portal2 ] && [ -f "$OLD_MARK" ] &&
-                 ! P2_DEVICE="$DEVICE" tools/ios_device.sh --game "$id" has-mark &&
-                 P2_DEVICE="$DEVICE" tools/ios_device.sh --game "$id" has-game; then :
-            else
-                step "Copying the $TITLE data to the iPhone ($SIZE; long, once)"
-                P2_DEVICE="$DEVICE" tools/ios_device.sh --game "$id" data
+            step "Building the $TITLE iPhone app (about 10 minutes the first time)"
+            python3 tools/build_ios.py --game "$id" --target device --release --deps "$IOS_DEPS/device"
+            IOS_APPS+=("$(eval "$(python3 tools/ios_game.py --game "$id" --target device)"; echo "$IOS_APP")")
+            if [ -n "$DEVICE" ]; then
+                step "Installing $TITLE on the iPhone"
+                P2_DEVICE="$DEVICE" tools/ios_device.sh --game "$id" install
+                # The marker lives on the iPhone: a reinstalled app has an empty container.
+                # Older Portal 2 setups only left a local marker; trust it if the game folder is there.
+                OLD_MARK="build/ios/device/data-copied-$DEVICE"
+                SIZE="about 11.5 GB"; [ "$id" = hl2 ] && SIZE="about 10 GB"; [ "$id" = portal1 ] && SIZE="about 4 GB"
+                if P2_DEVICE="$DEVICE" tools/ios_device.sh --game "$id" has-data; then :
+                elif [ "$id" = portal2 ] && [ -f "$OLD_MARK" ] &&
+                     ! P2_DEVICE="$DEVICE" tools/ios_device.sh --game "$id" has-mark &&
+                     P2_DEVICE="$DEVICE" tools/ios_device.sh --game "$id" has-game; then :
+                else
+                    step "Copying the $TITLE data to the iPhone ($SIZE; long, once)"
+                    P2_DEVICE="$DEVICE" tools/ios_device.sh --game "$id" data
+                fi
             fi
         fi
     done
@@ -983,7 +1000,13 @@ if [ $IOS = 1 ] && [ ${#IOS_SELECTED[@]} -gt 0 ]; then
     echo "- iPhone renderer: ${IOS_RENDERER}"
     for i in "${!IOS_SELECTED[@]}"; do
         game_info "${IOS_SELECTED[$i]}"
-        if [ -n "$DEVICE" ]; then
+        if [ $IPA = 1 ]; then
+            cat <<EOF
+- Unsigned IPA: ${IOS_IPAS[$i]} (sideload with AltStore, SideStore, Sideloadly, or LiveContainer)
+- Companion data: ${IOS_DATA_DIRS[$i]} (copy its game/, prep/, and linux/ folders into
+  Finder -> your iPhone -> Files -> $TITLE, or Files app -> On My iPhone -> $TITLE)
+EOF
+        elif [ -n "$DEVICE" ]; then
             cat <<EOF
 - iPhone: on the phone, Settings > General > VPN & Device Management, trust your
   developer account, then open $TITLE. Options are in Settings > $TITLE.
@@ -993,5 +1016,5 @@ EOF
             echo "  tools/ios_device.sh --game ${IOS_SELECTED[$i]} install && tools/ios_device.sh --game ${IOS_SELECTED[$i]} data"
         fi
     done
-    echo "- A free account's profile lasts 7 days: re-run ./setup.sh --ios to renew it."
+    [ $IPA = 1 ] || echo "- A free account's profile lasts 7 days: re-run ./setup.sh --ios to renew it."
 fi

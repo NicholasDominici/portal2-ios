@@ -147,6 +147,8 @@ int rt_d3d9_available(void);
 // Appelé après chaque Present réussi (NULL : rien), sur le thread du jeu,
 // verrou invité tenu : doit rester bref.
 extern void (*volatile rt_d3d9_on_present)(void);
+// Appelé juste avant IDirect3DDevice9::Present avec l'appareil hôte (NULL : rien).
+extern void (*volatile rt_d3d9_before_present)(void *device);
 // Plafonds mémoire posés devant MTLD3D_CONFIG avant d3d9metal_init.
 extern const char rt_d3d9_memory_defaults[];
 

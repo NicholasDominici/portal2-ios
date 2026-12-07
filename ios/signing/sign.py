@@ -26,15 +26,22 @@ def decode(profile):
 
 
 def find_profile(bundle_id):
-    best = None
+    best_exact = None
+    best_wild = None
     for folder in PROFILES:
         for path in folder.glob('*.mobileprovision') if folder.is_dir() else []:
             data = decode(path)
-            app_id = data['Entitlements'].get('application-identifier', '')
-            if app_id.split('.', 1)[-1] != bundle_id:
+            if 'iOS' not in data.get('Platform', ['iOS']):
                 continue
-            if best is None or data['CreationDate'] > best[1]['CreationDate']:
-                best = (path, data)
+            app_id = data['Entitlements'].get('application-identifier', '')
+            suffix = app_id.split('.', 1)[-1]
+            if suffix == bundle_id:
+                if best_exact is None or data['CreationDate'] > best_exact[1]['CreationDate']:
+                    best_exact = (path, data)
+            elif suffix == '*':
+                if best_wild is None or data['CreationDate'] > best_wild[1]['CreationDate']:
+                    best_wild = (path, data)
+    best = best_exact or best_wild
     if not best:
         sys.exit(f'aucun profil pour {bundle_id} : lancer xcodebuild sur ios/signing (voir project.yml)')
     return best
@@ -70,9 +77,18 @@ def main():
     path, data = find_profile(bundle_id)
     team = data['TeamIdentifier'][0]
     (app / 'embedded.mobileprovision').write_bytes(path.read_bytes())
+    ent = dict(data['Entitlements'])
+    if ent.get('application-identifier', '').endswith('.*'):
+        ent['application-identifier'] = f'{team}.{bundle_id}'
+    if isinstance(ent.get('keychain-access-groups'), list):
+        ent['keychain-access-groups'] = [
+            f'{team}.{bundle_id}' if g == f'{team}.*' else g
+            for g in ent['keychain-access-groups']
+            if g != 'com.apple.token'
+        ]
     with tempfile.TemporaryDirectory() as tmp:
         entitlements = Path(tmp) / 'entitlements.plist'
-        entitlements.write_bytes(plistlib.dumps(data['Entitlements']))
+        entitlements.write_bytes(plistlib.dumps(ent))
         subprocess.run(['codesign', '-f', '-s', identity(data), '--entitlements', str(entitlements),
                         '--generate-entitlement-der', str(app)], check=True)
     print(f'{app} signé ({bundle_id}, équipe {team}, profil expirant le {data["ExpirationDate"]:%Y-%m-%d})')

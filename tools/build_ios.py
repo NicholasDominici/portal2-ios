@@ -36,9 +36,11 @@ import build_game
 import games
 import language
 import localconfig
+import package_ipa
+import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-FRAMEWORKS = ['UIKit', 'Foundation', 'CoreGraphics', 'QuartzCore', 'OpenGLES', 'Metal', 'AVFoundation',
+FRAMEWORKS = ['UIKit', 'Foundation', 'CoreGraphics', 'CoreText', 'QuartzCore', 'OpenGLES', 'Metal', 'AVFoundation',
               'AudioToolbox', 'CoreAudio', 'CoreMotion', 'GameController', 'CoreHaptics', 'CoreBluetooth', 'OpenAL']
 # Frameworks de libd3d9metal en plus de ceux de l'app (otool -L de sa dylib iOS).
 D3D9METAL_FRAMEWORKS = ['MetalFX', 'CoreVideo', 'CoreFoundation']
@@ -64,10 +66,22 @@ def main():
     ap.add_argument('--d3d9metal', type=Path,
                     help='libd3d9metal.a for this target (default: "d3d9metal_ios" of config/local.json, '
                          'one path per target: {"device": ..., "sim": ...}); without it, OpenGL only')
+    ap.add_argument('--unsigned', action='store_true',
+                    help='device only: build an unsigned app (no Apple Developer certificate required) '
+                         'with com.apple.developer.kernel.increased-memory-limit embedded ad-hoc on the '
+                         'Mach-O executable for AltStore, SideStore, Sideloadly, and LiveContainer')
+    ap.add_argument('--ipa', type=Path,
+                    help='device only: also package a slim ZIP32 .ipa (and .sha256) at this path')
+    ap.add_argument('--bundle-id',
+                    help='override CFBundleIdentifier (default: P2_BUNDLE_ID / config/local.json / example id)')
     games.add_argument(ap)
     ap.add_argument('--layout', type=Path, help='default: <build_dir>/prep/layout.json of the game (build/game, build/hl2)')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 1)
     args = ap.parse_args()
+    if args.unsigned and args.target != 'device':
+        ap.error('--unsigned requires --target device')
+    if args.ipa and args.target != 'device':
+        ap.error('--ipa requires --target device')
     if args.release:
         args.opt, args.fast_memory = '2', True
     os.chdir(ROOT)
@@ -133,7 +147,8 @@ def main():
             '-o', str(app / game['ios_executable'])]
     subprocess.run(link, check=True)
     plist = (ROOT / 'ios/Info.plist.in').read_text()
-    for key, value in dict(EXECUTABLE=game['ios_executable'], IDENTIFIER=bundle_id(game=game['name']), NAME=game['ios_name'],
+    resolved_bundle_id = args.bundle_id or bundle_id(game=game['name'])
+    for key, value in dict(EXECUTABLE=game['ios_executable'], IDENTIFIER=resolved_bundle_id, NAME=game['ios_name'],
                            GAME=game['name'], PLATFORM=target['plist']).items():
         plist = plist.replace(f'@{key}@', value)
     (app / 'Info.plist').write_text(plist)
@@ -144,11 +159,40 @@ def main():
     (app / 'launch.args').write_text(''.join(f'{word}\n' for word in launch_args(game, config)))
     if args.target == 'sim':
         subprocess.run(['codesign', '-s', '-', '-f', str(app)], check=True)
+    elif args.unsigned:
+        prepare_unsigned_app(app, game['ios_executable'])
     else:
         subprocess.run([sys.executable, str(ROOT / 'ios/signing/sign.py'), str(app)], check=True)
+    if args.ipa:
+        package_ipa.package(app, args.ipa, require_unsigned=args.unsigned)
     size = (app / game['ios_executable']).stat().st_size
     print(f'{app} : exécutable {size / 1e6:.0f} Mo, {time.time() - started:.0f} s au total')
     print(f'rendu Metal : {d3d9metal}' if d3d9metal else 'rendu Metal : absent (OpenGL seulement, voir --d3d9metal)')
+
+
+def prepare_unsigned_app(app, executable_name):
+    """Strip any stale bundle signature/profile and ad-hoc sign only the Mach-O
+    executable with com.apple.developer.kernel.increased-memory-limit so
+    AltStore, SideStore, Sideloadly, and LiveContainer preserve it on re-sign."""
+    shutil.rmtree(app / '_CodeSignature', ignore_errors=True)
+    (app / 'embedded.mobileprovision').unlink(missing_ok=True)
+    entitlements = {'com.apple.developer.kernel.increased-memory-limit': True}
+    exe_path = app / executable_name
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        ent_path = tmp_dir / 'entitlements.plist'
+        ent_path.write_bytes(plistlib.dumps(entitlements))
+        # Sign the Mach-O outside the .app directory so codesign embeds the
+        # entitlement without creating a bundle _CodeSignature directory.
+        staged_exe = tmp_dir / executable_name
+        shutil.move(str(exe_path), str(staged_exe))
+        try:
+            subprocess.run(['codesign', '--force', '--sign', '-', '--entitlements', str(ent_path),
+                            str(staged_exe)], check=True)
+        finally:
+            if staged_exe.exists() and not exe_path.exists():
+                shutil.move(str(staged_exe), str(exe_path))
+    print(f'{app} : unsigned sideload bundle ready (Mach-O increased-memory-limit embedded)')
 
 
 def launch_args(game, config):

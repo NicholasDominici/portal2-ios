@@ -138,6 +138,31 @@ int main(int argc, char **argv) {
         char documents[PATH_MAX];
         snprintf(documents, sizeof(documents), "%s/Documents", getenv("HOME"));
         mkdir(documents, 0755);
+        // When sideloaded as a slim IPA (AltStore/SideStore/Sideloadly) without explicit
+        // CLI data paths, prompt clearly until game/, prep/, and linux/ are copied into Documents/.
+        if (argc <= 1) {
+            static const struct { const char *opt, *dir; } req[] = {
+                {"--game-dir", "game"}, {"--images", "prep"}, {"--linux-root", "linux"}};
+            for (;;) {
+                char missing[128] = "";
+                for (size_t r = 0; r < sizeof(req) / sizeof(*req); ++r) {
+                    int supplied = 0;
+                    for (int i = 1; i < count; ++i) supplied |= !strcmp(arguments[i], req[r].opt);
+                    if (supplied) continue;
+                    char path[PATH_MAX]; struct stat st;
+                    snprintf(path, sizeof(path), "%s/%s", documents, req[r].dir);
+                    if (stat(path, &st) || !S_ISDIR(st.st_mode)) {
+                        snprintf(missing + strlen(missing), sizeof(missing) - strlen(missing),
+                                 "%s%s", missing[0] ? ", " : "", req[r].dir);
+                    }
+                }
+                if (!missing[0]) break;
+                const char *display = !strcmp(game->name, "hl2") ? "Half-Life 2"
+                                    : !strcmp(game->name, "portal1") ? "Portal" : "Portal 2";
+                fprintf(stderr, "[ios] Game Data Required: missing Documents/{%s}\n", missing);
+                rt_ios_scene_show_missing_data_alert(display, missing);
+            }
+        }
         static const struct { const char *option, *folder; int create; } defaults[] = {
             {"--user-dir", NULL, 1}, {"--images", "prep", 0},
             {"--game-dir", "game", 0}, {"--linux-root", "linux", 0}};

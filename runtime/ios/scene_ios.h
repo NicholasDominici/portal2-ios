@@ -38,3 +38,7 @@ void *rt_ios_scene_controls_view(void);
 // tournés d'un quart de tour par rapport à ceux du petit écran (rt_backtap_set_turn). Indépendant de
 // P2_PORTRAIT_SPLIT.
 int rt_ios_scene_wide_display(void);
+// Main thread: displays a blocking native UIAlertController when sideloaded without
+// Documents/game, Documents/prep, or Documents/linux, returning when the user taps
+// "Check Again".
+void rt_ios_scene_show_missing_data_alert(const char *app_name, const char *missing_folders);

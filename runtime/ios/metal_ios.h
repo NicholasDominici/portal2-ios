@@ -15,3 +15,7 @@ void rt_ios_metal_config(char *out, size_t size);
 int rt_ios_metal_prepare(void);
 // Vue SDL_MetalView créée (thread principal) : échelle de rendu, fréquence d'affichage.
 void rt_ios_metal_view_created(void *metal_view);
+// Live Apple Metal Performance HUD controls (CAMetalLayer.developerHUDProperties).
+int p2_metal_hud_available(void);
+int p2_metal_hud_enabled(void);
+void p2_metal_set_hud_enabled(int enabled);

@@ -1,42 +1,5 @@
-// Commandes tactiles de Portal 2 et de Half-Life 2 sur iPhone/iPad.
-//
-// Les boutons dépendent du jeu du build (game_ios.c, clé P2Game de
-// l'Info.plist) : dispositions dans touch_layout.c. Ce qui suit décrit Portal 2 ;
-// HL2 garde les sticks et ajoute tir (glisser vise), tir secondaire,
-// rechargement, sprint et accroupi en bascule, lampe, armes et sauvegarde rapide.
-//
-// Une surcouche UIKit posée sur la fenêtre de SDL, affichée en partie
-// seulement : quand l'interface du jeu est visible (menus, pause, écrans de
-// chargement ; game_state.c le demande au moteur), elle s'efface et laisse les
-// doigts à SDL, pour qui un toucher est un clic. En partie, elle traduit les
-// doigts en ce que le jeu comprend par défaut, clavier et souris :
-// - stick gauche : déplacement analogique, par une manette SDL virtuelle
-//   (axe gauche) que le jeu lit comme une manette Xbox : direction continue,
-//   vitesse proportionnelle à l'inclinaison. À défaut de manette virtuelle
-//   (création refusée par SDL), touches W/A/S/D en 8 directions ;
-// - stick droit : caméra, mouvements de souris relatifs à vitesse
-//   proportionnelle à l'inclinaison (courbe quadratique pour viser finement) ;
-//   chaque stick se centre là où le doigt se pose, dans sa moitié d'écran ;
-//   un bouton bascule la moitié droite en trackpad : le glissement du doigt
-//   devient directement le mouvement de souris (choix retenu entre parties,
-//   P2TouchTrackpad dans les réglages de l'app) ;
-// - portails : tapes au dos (ci-dessous) ; sans capteur de mouvement
-//   (simulateur) ou avec P2_BACKTAP=0, une paire de boutons bleu (clic gauche)
-//   / orange (clic droit) dans chaque coin du haut ;
-// - icônes : sauter (espace), s'accroupir (Ctrl gauche), utiliser (E),
-//   pause (Échap) ;
-// - tapes au dos ou sur les côtés du téléphone (index derrière, en paysage) :
-//   à gauche portail bleu, à droite orange ; détection dans back_tap.c,
-//   nourrie par CoreMotion dans backtap_ios.m (P2_BACKTAP=0 la coupe, réglages
-//   dans docs/ios.md) ; visée au gyroscope dans gyro_ios.m.
-// Avec une manette ou un clavier connecté, elle se cache jusqu'au premier
-// toucher ; avec une vraie manette, la manette virtuelle est retirée pour que
-// le jeu ne lise qu'elle. P2_TOUCH_CONTROLS=0 la désactive, =1 l'affiche toujours ; P2_TOUCH_LOOK règle la vitesse
-// de la caméra (1 par défaut, stick et trackpad). Mode d'essai sans toucher
-// (simulateur, P2_TOUCH_TEST_*) : touch_test.m.
-//
-// Disposition et dessin inspirés de la manette tactile de TOTK de
-// MacNativeGames (games/totk/ios/Sources/touch_pad.m, licence MIT).
+// Flat Portal 2 iOS Virtual Gamepad, Duo DS Deck host, Swipe-to-Look aiming,
+// movable top-center Settings gear, FPS badge, CoreHaptics, Back-Tap & Gyro integration.
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE
 #import <GameController/GameController.h>
@@ -49,58 +12,74 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "backtap_ios.h"
 #include "env_ios.h"
-#include "fps_overlay.h"
 #include "game_ios.h"
 #include "gyro_ios.h"
-#include "touch_layout.h"
-#include "touch_test.h"
 #include "lifecycle_ios.h"
+#include "metal_ios.h"
 #include "scene_ios.h"
+#include "touch_test.h"
+#import "p2_aperture_skin.h"
+#import "p2_fps_overlay.h"
+#import "p2_haptics.h"
+#import "p2_layout.h"
+#import "p2_savestates_view.h"
+#import "p2_settings_sheet.h"
 
-int rt_ios_game_ui_visible(void);   // game_state.c
-extern _Atomic unsigned long rt_ios_frames;  // gl_ios.m : images présentées
-extern _Atomic int rt_ios_metal_active;      // metal_ios.m : rendu Direct3D 9 en cours
-void rt_ios_move_response_linear(int on);
-int rt_ios_move_response(void);
+int rt_ios_game_ui_visible(void);            // game_state.c
+extern _Atomic unsigned long rt_ios_frames;  // gl_ios.m / metal_ios.m
+extern _Atomic int rt_ios_metal_active;      // metal_ios.m
+void rt_ios_move_response_linear(int on);    // game_state.c
+int rt_ios_move_response(void);              // game_state.c
 
-typedef enum { ROLE_MOVE, ROLE_LOOK, ROLE_BUTTON } Role;
-typedef rt_touch_action Action;
-enum { MOUSE_LEFT = RT_TOUCH_FIRE, MOUSE_RIGHT = RT_TOUCH_ALT_FIRE, ACTION_COUNT = RT_TOUCH_ACTION_COUNT };
-typedef struct { Action action; NSString *symbol; UIColor *color; CGPoint at; CGFloat size; unsigned flags; } Button;
-enum { MAX_BUTTONS = 16 };
+// ---- Unified iPhone Duo ergonomic geometry constants ----
 
-// Manette virtuelle : deux axes seulement (stick gauche), aucun bouton, pour
-// qu'elle ne porte aucune autre commande que le déplacement.
-static SDL_Joystick *virtual_pad(void) {
+static const CGFloat
+    H_STICK_X     = 96.0,   // left stick center from outer edge
+    H_FACE_X      = 96.0,   // right action diamond center from outer edge
+    H_PAD_Y       = 96.0,   // stick & diamond center from bottom
+    H_STICK_R     = 90.0,   // dynamic left stick radius
+    H_KNOB_R      = 35.0,   // dynamic left stick knob radius
+    H_STICK_GRAB  = 1.55,   // generous grab radius around left stick
+    H_STICK_DRIFT = 0.65,   // max dynamic left stick center drift
+    H_FULL        = 0.78,   // full tilt fraction
+    H_DEAD        = 0.09,   // deadzone fraction
+    H_FACE_GAP    = 54.0,   // action diamond button offset from center
+    H_FACE_R      = 31.5,   // action button radius
+    H_LOOK_R      = 50.0,   // floating swipe reticle radius
+    H_LOOK_KNOB_R = 16.0,   // floating reticle center ring radius
+    H_TRIG_Y      = 30.0,   // top trigger & system row Y
+    H_PILL_DX     = 58.0,   // Save / Pause pill offset from midline
+    H_MENU_R      = 16.5;   // movable top-center gear button radius
+
+static const float kStickLookSpeed          = 85.0f;
+static const float kTrackpadLookSpeed       = 3.4f;
+static const CFTimeInterval kCrouchTapMax   = 0.24;
+
+static NSString *const kTrackpadKey     = @"P2TouchTrackpad";
+static NSString *const kLookSpeedKey    = @"P2TouchLook";
+static NSString *const kGearPositionKey = @"P2GearPosition";
+static NSString *const kVisModeKey      = @"P2TouchVisMode";
+
+// ---- SDL Virtual Left-Stick Pad (analog walk with linear response) ----
+
+static SDL_Joystick *create_virtual_pad(void) {
     SDL_VirtualJoystickDesc desc = {0};
     desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
     desc.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
     desc.naxes = 2;
     desc.axis_mask = (1u << SDL_CONTROLLER_AXIS_LEFTX) | (1u << SDL_CONTROLLER_AXIS_LEFTY);
-    desc.name = "Commandes tactiles";
+    desc.name = "Portal 2 Touch Controls";
     int index = SDL_JoystickAttachVirtualEx(&desc);
     SDL_Joystick *pad = index < 0 ? NULL : SDL_JoystickOpen(index);
     if (index >= 0 && !pad) SDL_JoystickDetachVirtual(index);
-    fprintf(stderr, "[ios] manette virtuelle : %s\n", pad ? "créée" : SDL_GetError());
+    fprintf(stderr, "[ios] virtual analog pad: %s\n", pad ? "ready" : SDL_GetError());
     return pad;
 }
-// Le jeu range les manettes dans quatre places fixes, une par joueur d'écran
-// partagé (inputsystem.so, 0x125a0), et le joueur 1 ne lit que la première.
-// Une vraie manette connectée pendant que la virtuelle tient cette place
-// prend la deuxième et y reste après le retrait de la virtuelle : elle pilote
-// alors les menus (qui écoutent toutes les manettes) mais pas le jeu. On la
-// débranche puis rebranche pour le jeu : un SDL_CONTROLLERDEVICEADDED seul ne
-// suffit pas, car pour une manette déjà connue le jeu la remet dans la même
-// place ; seule une manette inconnue va dans la première place libre. SDL
-// notifie le retrait de la virtuelle à l'observateur du jeu avant le retour
-// de SDL_JoystickDetachVirtual, donc cette place est déjà libre ici, et les
-// deux événements poussés ci-dessous lui parviennent tout de suite, dans cet
-// ordre (observateurs appelés par SDL_PushEvent).
-static void replug_controllers(void) {
+
+static void replug_physical_controllers(void) {
     for (int i = 0; i < SDL_NumJoysticks(); ++i) {
-        if (!SDL_IsGameController(i)) continue;   // accéléromètre de l'iPhone, entre autres
+        if (!SDL_IsGameController(i)) continue;
         SDL_Event event = {0};
         event.type = SDL_CONTROLLERDEVICEREMOVED;
         event.cdevice.which = SDL_JoystickGetDeviceInstanceID(i);
@@ -108,938 +87,1260 @@ static void replug_controllers(void) {
         event.type = SDL_CONTROLLERDEVICEADDED;
         event.cdevice.which = i;
         SDL_PushEvent(&event);
-        fprintf(stderr, "[ios] manette %d (%s) rebranchée pour le joueur 1\n", i, SDL_JoystickNameForIndex(i));
+        fprintf(stderr, "[ios] replugged hardware controller %d (%s) to player 1\n",
+                i, SDL_JoystickNameForIndex(i));
     }
 }
+
 static void remove_virtual_pad(SDL_Joystick *pad) {
     SDL_JoystickID id = SDL_JoystickInstanceID(pad);
     SDL_JoystickClose(pad);
-    for (int i = 0; i < SDL_NumJoysticks(); ++i)
-        if (SDL_JoystickGetDeviceInstanceID(i) == id) { SDL_JoystickDetachVirtual(i); break; }
-    fprintf(stderr, "[ios] manette virtuelle retirée\n");
-    replug_controllers();
-}
-
-static const CGFloat kButtonSize = 54;   // boutons : touch_layout.c
-static const float kStickLook = 90;      // comptes de souris par image, stick à fond (≈ 360°/s à la sensibilité 3 du jeu)
-static const float kTrackpadLook = 3.5f; // comptes de souris par point de glissement
-static NSString *const kTrackpadKey = @"P2TouchTrackpad";
-static float look_speed(void) {
-    static float speed;
-    if (!speed) speed = rt_ios_env_float("P2_TOUCH_LOOK", 1, 1e-6f);   // > 0
-    return speed;
-}
-
-// Accélération du trackpad : gain 1 sous P2_TOUCH_ACCEL_LOW pt/s (visée fine
-// inchangée), puis montée en douceur (smoothstep) jusqu'à P2_TOUCH_ACCEL
-// (multiplicateur maximal) à P2_TOUCH_ACCEL_HIGH pt/s. P2_TOUCH_ACCEL=1 la coupe.
-// La vitesse du doigt est lissée par moyenne exponentielle (P2_TOUCH_ACCEL_SMOOTH,
-// poids du nouvel échantillon) pour qu'un échantillon isolé ne fasse pas sauter le gain.
-static struct { float max, low, high, smooth; int log; } accel;
-static float trackpad_gain(double speed);
-static void accel_init(void) {
-    if (accel.max) return;
-    accel.max = rt_ios_env_float("P2_TOUCH_ACCEL", 2.5f, 1);
-    accel.low = rt_ios_env_float("P2_TOUCH_ACCEL_LOW", 300, 0);
-    accel.high = rt_ios_env_float("P2_TOUCH_ACCEL_HIGH", 1500, accel.low + 1);
-    if (accel.high <= accel.low) accel.high = accel.low + 1;
-    accel.smooth = fminf(1, rt_ios_env_float("P2_TOUCH_ACCEL_SMOOTH", 0.5f, 0.01f));
-    accel.log = rt_ios_env_flag("P2_TOUCH_ACCEL_LOG", 0);
-    fprintf(stderr, "[ios] trackpad : gain %.2f à %g pt/s, %.2f à %g, %.2f à %g, %.2f à 3000 pt/s\n",
-        trackpad_gain(100), 100.0, trackpad_gain(600), 600.0, trackpad_gain(1000), 1000.0, trackpad_gain(3000));
-}
-static float trackpad_gain(double speed) {
-    double t = fmin(1, fmax(0, (speed - accel.low) / (accel.high - accel.low)));
-    return 1 + (accel.max - 1) * (float)(t * t * (3 - 2 * t));
-}
-
-// Dessin : des calques fixes (un CAShapeLayer par stick et par bouton, l'icône
-// en sous-calque, le compteur dans un petit calque bitmap) déplacés ou recolorés
-// sans animation, au lieu d'une vue plein écran redessinée à l'échelle native
-// (×3) à chaque mouvement de doigt. Un changement marque la surcouche
-// (setNeedsRender) ; elle est mise à jour une fois par passage de la boucle
-// d'événements (observateur de fin de passage, et minuterie step à défaut).
-// La boucle de SDL (CFRunLoopRunInMode à délai nul) ne laisse jamais UIKit
-// valider ses transactions : la mise à jour se termine par un CATransaction
-// flush, qui n'envoie plus que quelques propriétés de calques.
-
-// Vibration légère du Taptic Engine à chaque portail tiré depuis la surcouche
-// (bouton ou tape au dos ; une vraie manette ne passe pas par ici).
-// P2_HAPTICS=0 (Réglages > Vibrer au tir) la coupe. Générateur préparé
-// d'avance (en partie, au plus une fois par seconde, et après chaque tir) :
-// sans cela, la première vibration part avec un retard.
-static UIImpactFeedbackGenerator *haptic;
-static void haptic_prepare(void) {
-    static int wanted = -1;
-    if (wanted < 0) {
-        // Portal 2 seulement : HL2 n'a pas ce réglage (tir tenu, pas de portails).
-        wanted = rt_ios_current_game()->layout == RT_IOS_LAYOUT_PORTAL2 && rt_ios_env_flag("P2_HAPTICS", 1);
-        fprintf(stderr, "[ios] vibration au tir : %s\n", wanted ? "oui" : "non");
+    for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+        if (SDL_JoystickGetDeviceInstanceID(i) == id) {
+            SDL_JoystickDetachVirtual(i);
+            break;
+        }
     }
-    if (!wanted) return;
-    if (!haptic) haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [haptic prepare];
-}
-static void haptic_fire(void) {
-    if (!haptic) return;
-    [haptic impactOccurred];
-    [haptic prepare];
+    fprintf(stderr, "[ios] virtual analog pad detached\n");
+    replug_physical_controllers();
 }
 
-// Appui tenu (touche ou bouton de souris) relâché après un délai et au moins
-// deux images présentées : vgui ignore un clic dont l'appui et le relâchement
-// tombent dans la même image. Tapes au dos et touches brèves (sauvegarde rapide).
-typedef struct { int active, code; CFTimeInterval at; unsigned long frames; } Held;
-static void held_begin(Held *h, int code) { h->active = 1; h->code = code; h->at = CACurrentMediaTime(); h->frames = rt_ios_frames; }
-static BOOL held_due(const Held *h, CFTimeInterval hold) {
+static const CGFloat kMinWalk = 40.0 / 175.0;
+static const CGFloat kAxisThreshold = 0.15;
+
+static Sint16 encode_walk_axis(CGFloat speed, int response) {
+    CGFloat s = fmin(1.0, fabs(speed));
+    CGFloat t = s;
+    if (s < 1e-3) return 0;
+    if (response != 0) t = s <= 0.3 ? 2.0 * s : s < 0.45 ? 0.6 : fmax(s, 0.601);
+    return (Sint16)lround(copysign(kAxisThreshold + (1.0 - kAxisThreshold) * fmin(1.0, t), speed) * 32767.0);
+}
+
+// Smoothstep trackpad acceleration.
+static float trackpad_gain(double speed) {
+    const double low = 300.0, high = 1500.0, maxGain = 2.4;
+    double t = fmin(1.0, fmax(0.0, (speed - low) / (high - low)));
+    return (float)(1.0 + (maxGain - 1.0) * (t * t * (3.0 - 2.0 * t)));
+}
+
+// Held transient input (at least 2 rendered frames + hold duration so Source VGUI never drops clicks).
+typedef struct {
+    int active;
+    int code;
+    CFTimeInterval at;
+    unsigned long frames;
+} P2Held;
+
+static void held_begin(P2Held *h, int code) {
+    h->active = 1;
+    h->code = code;
+    h->at = CACurrentMediaTime();
+    h->frames = rt_ios_frames;
+}
+
+static BOOL held_due(const P2Held *h, CFTimeInterval hold) {
     return CACurrentMediaTime() - h->at >= hold && rt_ios_frames >= h->frames + 2;
 }
-// Capteurs de mouvement en marche ? En partie oui ; sinon encore 2 s (menu,
-// surcouche cachée pour une manette ou un clavier), et plus du tout dès que
-// l'app est quittée (iOS peut la suspendre avant 2 s). idle_since : depuis
-// quand on n'est plus en partie (0 : en partie).
+
 static BOOL sensors_wanted(CFTimeInterval *idle_since, BOOL playing, CFTimeInterval now) {
     if (playing) *idle_since = 0;
     else if (!*idle_since) *idle_since = now;
-    return playing || (now - *idle_since < 2 && !rt_ios_app_state());
+    return playing || (now - *idle_since < 2.0 && !rt_ios_app_state());
 }
 
-// Doigt suivi : rôle, action (bouton), point de départ, dernier point.
-@interface P2Finger : NSObject
-@property Role role; @property Action action; @property CGPoint start, at;
-@property BOOL toggle, aim;   // bouton à bascule ; bouton qui vise en glissant (tir de HL2)
-@property NSTimeInterval stamp; @property double speed;   // trackpad : horodatage, vitesse lissée (pt/s)
+// ---- Movable Gear Button ----
+
+@interface P2MenuButton : UIButton
 @end
-@implementation P2Finger
+@implementation P2MenuButton
 @end
 
-// Ce que montre le compteur : comparé avant de construire textes et bitmap.
-typedef struct { long taps, fixes, reported; CGRect area; int fps, metal, lit; } FpsKey;
+// ---- Touch tracking slots ----
 
-@interface P2TouchControls : UIView
+typedef NS_ENUM(NSInteger, P2TouchRole) {
+    P2TouchNone = 0,
+    P2TouchButton,
+    P2TouchFace,
+    P2TouchMoveStick,
+    P2TouchLookSwipe,
+};
+
+typedef struct {
+    __unsafe_unretained UITouch *touch;
+    P2TouchRole role;
+    int buttonIndex;
+    CGPoint origin;
+    CGPoint point;
+    CGPoint prevPoint;
+    NSTimeInterval prevStamp;
+    double smoothSpeed;
+} P2TouchSlot;
+
+#define P2_MAX_TOUCHES 16
+
+static CGFloat pt_dist(CGPoint a, CGPoint b) { return hypot(a.x - b.x, a.y - b.y); }
+
+static CGFloat rect_dist(CGPoint p, CGRect r) {
+    CGFloat dx = MAX(MAX(CGRectGetMinX(r) - p.x, 0.0), p.x - CGRectGetMaxX(r));
+    CGFloat dy = MAX(MAX(CGRectGetMinY(r) - p.y, 0.0), p.y - CGRectGetMaxY(r));
+    return hypot(dx, dy);
+}
+
+static void eval_stick(CGPoint origin, CGFloat R, CGPoint pt, CGFloat dead, CGFloat full,
+                       float *outX, float *outY, CGPoint *outVis) {
+    CGFloat dx = pt.x - origin.x, dy = pt.y - origin.y;
+    CGFloat d = hypot(dx, dy);
+    CGFloat clamped = MIN(d, R);
+    if (d > 0.001) {
+        outVis->x = dx * (clamped / d);
+        outVis->y = dy * (clamped / d);
+    } else {
+        *outVis = CGPointZero;
+    }
+    CGFloat frac = R > 0.001 ? d / R : 0.0;
+    if (frac <= dead || d <= 0.001) {
+        *outX = 0.0f; *outY = 0.0f;
+        return;
+    }
+    CGFloat mag = MIN((frac - dead) / MAX(full - dead, 0.05), 1.0);
+    *outX = (float)((dx / d) * mag);
+    *outY = (float)((dy / d) * mag);
+}
+
+@interface P2ApertureGamepadView : UIView
+@property (nonatomic, strong) P2ApertureDSSkin *skin;
+@property (nonatomic, strong) P2MenuButton *menuButton;
+@property (nonatomic, strong) P2FPSOverlay *fpsOverlay;
+@property (nonatomic) P2Layout currentLayout;
+@property (nonatomic) P2FlatSkinGeometry geom;
+@property (nonatomic) BOOL trackpadMode;
+@property (nonatomic) float lookSpeed;
+@property (nonatomic) NSInteger visMode;
+@property (nonatomic) BOOL settingsOpen;
 - (instancetype)initWithWindow:(SDL_Window *)window host:(UIView *)hostView;
+- (void)rehost;
+- (void)resetLookCarry;
 @end
 
-@implementation P2TouchControls {
-    SDL_Window *window;
-    Uint32 windowID;          // SDL_GetWindowID(window), porté par chaque événement poussé
-    NSMapTable<UITouch *, P2Finger *> *fingers;
-    int held[ACTION_COUNT];   // nombre de doigts par action
-    BOOL toggled[ACTION_COUNT]; // boutons à bascule enfoncés (sprint, accroupi de HL2)
-    BOOL wasd[4];             // W, A, S, D enfoncées
-    BOOL concealed;           // cachée pour une manette ou un clavier
-    BOOL menu;                // interface du jeu affichée : surcouche effacée
-    NSTimer *tick;            // caméra : un pas par image tant que le stick est incliné
-    float lookCarry[2];       // fractions de comptes de souris reportées
-    BOOL trackpad;            // moitié droite en trackpad plutôt qu'en stick
-    BOOL physicalPad;         // vraie manette connectée
-    int fps;                  // compteur d'images affiché (0 : rien à afficher)
-    int fpsHidden;            // masqué : P2_SHOW_FPS=0 (Réglages) ou toucher du coin haut gauche
-    CFTimeInterval fpsAt;     // instant du dernier relevé
-    long dataTaps, dataFixes, dataReported; // jeu de données des tapes au dos affiché (-1 : rien)
-    CFTimeInterval flagAt;    // dernier appui sur ✗ (la ligne DATA s'allume une seconde)
-    BOOL flagLit;
-    SDL_Joystick *pad;        // manette virtuelle du stick gauche (NULL : W/A/S/D)
-    BOOL padRefused;          // création refusée : ne pas réessayer à chaque image
-    Sint16 padAxes[2];        // dernières valeurs envoyées
-    int padResponse;          // courbe du jeu pour ces valeurs (joy_response_move)
-    CGFloat testMove;         // essai (touch_test.m) : inclinaison avant imposée
-    Held heldTap;             // tape au dos : bouton de souris tenu (code : Action)
-    Held heldKey;             // touche brève tenue (code : SDL_Scancode)
-    CFTimeInterval backtapIdleSince; // tapes impossibles depuis cet instant (0 : en partie)
-    CFTimeInterval gyroIdleSince;    // visée au gyroscope impossible depuis cet instant (0 : en partie)
-    CFTimeInterval hapticPreparedAt; // dernière préparation de la vibration au tir
-    BOOL needsRender;         // calques à mettre à jour (renderIfNeeded)
-    CAShapeLayer *stickRing[2], *stickKnob[2];   // gauche, droit
-    CGFloat ringRadius[2];
-    CAShapeLayer *buttonLayer[MAX_BUTTONS];
-    CALayer *iconLayer[MAX_BUTTONS];
-    CGFloat buttonSize[MAX_BUTTONS], iconSize[MAX_BUTTONS];
-    NSString *iconSymbol[MAX_BUTTONS];
-    Button layoutButtons[MAX_BUTTONS];   // disposition des boutons, refaite quand la zone ou le mode change
-    int layoutCount;
-    BOOL layoutValid;
-    UIView *sdlHost;          // fenêtre UIKit de SDL (hôte hors portrait coupé en deux)
-    BOOL splitLayout;         // portrait sur le grand écran du Duo : commandes dans la moitié basse
-    CFTimeInterval quickSaveAt;   // appui sur la sauvegarde rapide en cours (0 : aucun)
-    BOOL quickLoaded;             // appui long : chargement rapide déjà envoyé
-    BOOL cancelling;              // touchesCancelled : relâchement sans effet (pas de sauvegarde)
-    CALayer *fpsLayer;        // compteur d'images (bitmap de la taille de son cadre)
-    FpsKey fpsKey;            // ce qu'il montre : redessiné seulement quand cela change
+static P2ApertureGamepadView *g_gamepad;
+
+@implementation P2ApertureGamepadView {
+    SDL_Window *_sdlWindow;
+    Uint32 _windowID;
+    UIView *_sdlHost;
+    NSTimer *_tick;
+
+    P2TouchSlot _slots[P2_MAX_TOUCHES];
+    int _slotCount;
+    uint32_t _lastButtonMask;
+
+    // Input state
+    BOOL _wasd[4];
+    SDL_Joystick *_vpad;
+    BOOL _vpadRefused;
+    Sint16 _vpadAxes[2];
+    int _vpadResponse;
+    CGFloat _testMove;
+
+    BOOL _menuVisible;
+    BOOL _physicalPad;
+    BOOL _hardwareConnected;
+    BOOL _userRevealedOverHardware;
+
+    // Smart hybrid crouch state (quick tap < 0.24s latches; longer hold is momentary)
+    BOOL _crouchLatched;
+    BOOL _crouchHeldByButton;
+    BOOL _crouchWasLatchedAtDown;
+    CFTimeInterval _crouchDownAt;
+
+    float _lookCarry[2];
+    float _trackballVel[2];
+    BOOL _trackballActive;
+    NSTimeInterval _lastLookMoveAt;
+    CFTimeInterval _lastStepAt;
+    P2Held _heldKey;
+    BOOL _padSaveComboHeld;
+    BOOL _saveDockWasOpen;
+    CFTimeInterval _gyroIdleSince;
+
+    // Movable gear button state
+    BOOL _gearMoved;
+    CGPoint _gearNormPos;
+    BOOL _gearDragging;
 }
 
 - (instancetype)initWithWindow:(SDL_Window *)sdlWindow host:(UIView *)hostView {
-    if ((self = [super initWithFrame:CGRectZero])) {
-        window = sdlWindow;
-        sdlHost = hostView;
-        windowID = SDL_GetWindowID(window);
-        self.multipleTouchEnabled = YES; self.backgroundColor = UIColor.clearColor; self.opaque = NO;
-        fingers = [NSMapTable strongToStrongObjectsMapTable];
-        trackpad = [NSUserDefaults.standardUserDefaults boolForKey:kTrackpadKey];
-        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-        for (NSNotificationName name in @[GCControllerDidConnectNotification, GCControllerDidDisconnectNotification,
-                                          GCKeyboardDidConnectNotification, GCKeyboardDidDisconnectNotification])
-            [center addObserver:self selector:@selector(devicesChanged) name:name object:nil];
-        [self devicesChanged];
-        dataTaps = -1;
-        fpsHidden = !rt_ios_env_flag("P2_SHOW_FPS", 1);   // posée par les Réglages (runtime/ios/settings.c)
-        rt_ios_backtap_start();
-        rt_ios_gyro_start(rt_ios_current_game()->layout == RT_IOS_LAYOUT_HL2);
-        [self setupLayers];
-        __weak P2TouchControls *weakSelf = self;
-        // Fin de chaque passage de la boucle (SDL la fait tourner à chaque
-        // lecture d'événements) : les touchers de ce passage sont affichés d'un coup.
-        CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 0,
-            ^(CFRunLoopObserverRef o, CFRunLoopActivity activity) { (void)o; (void)activity; [weakSelf renderIfNeeded]; });
-        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
-        CFRelease(observer);
-        tick = [NSTimer scheduledTimerWithTimeInterval:1.0 / 60 repeats:YES block:^(NSTimer *timer) {
-            (void)timer; [weakSelf step];
-        }];
+    if (!(self = [super initWithFrame:CGRectZero])) return nil;
+    _sdlWindow = sdlWindow;
+    _sdlHost = hostView;
+    _windowID = SDL_GetWindowID(sdlWindow);
+    self.multipleTouchEnabled = YES;
+    self.backgroundColor = UIColor.clearColor;
+    self.opaque = NO;
+
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    _trackpadMode = [ud objectForKey:kTrackpadKey] ? [ud boolForKey:kTrackpadKey] : YES;
+    float envLook = rt_ios_env_float("P2_TOUCH_LOOK", 1.0f, 0.2f);
+    _lookSpeed = getenv("P2_TOUCH_LOOK") ? envLook : ([ud objectForKey:kLookSpeedKey] ? [ud floatForKey:kLookSpeedKey] : 1.0f);
+    if (!(_lookSpeed >= 0.3f && _lookSpeed <= 3.5f)) _lookSpeed = 1.0f;
+
+    const char *envVis = getenv("P2_TOUCH_CONTROLS");
+    if (envVis && !strcmp(envVis, "1")) _visMode = 1;
+    else if (envVis && !strcmp(envVis, "0")) _visMode = 2;
+    else _visMode = [ud objectForKey:kVisModeKey] ? [ud integerForKey:kVisModeKey] : 0;
+
+    NSString *savedGear = [ud stringForKey:kGearPositionKey];
+    if (savedGear.length) {
+        _gearNormPos = CGPointFromString(savedGear);
+        _gearMoved = YES;
     }
+
+    p2_haptics_init();
+    rt_ios_gyro_start(rt_ios_current_game()->layout == RT_IOS_LAYOUT_HL2);
+    p2_gyro_set_body_view((__bridge void *)self);
+
+    // 1. Unified flat Portal 2 skin (handles both translucent landscape overlay & matte Duo DS deck)
+    _skin = [[P2ApertureDSSkin alloc] init];
+    [_skin attachToLayer:self.layer];
+
+    // 2. Movable top-center flat Settings gear button
+    _menuButton = [P2MenuButton buttonWithType:UIButtonTypeCustom];
+    _menuButton.backgroundColor = [UIColor colorWithRed:0.08 green:0.10 blue:0.13 alpha:0.78];
+    _menuButton.tintColor = [UIColor colorWithWhite:0.94 alpha:0.94];
+    _menuButton.layer.borderWidth = 1.25;
+    _menuButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.28].CGColor;
+    _menuButton.accessibilityLabel = @"Portal 2 Settings";
+    [_menuButton addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragGear:)];
+    [_menuButton addGestureRecognizer:pan];
+    [self addSubview:_menuButton];
+
+    // 3. Independent FPS + renderer HUD pill
+    BOOL initFPS = rt_ios_env_flag("P2_SHOW_FPS", 1) != 0;
+    _fpsOverlay = [[P2FPSOverlay alloc] initWithFrameCounter:^uint64_t {
+        return (uint64_t)atomic_load(&rt_ios_frames);
+    } metalCheck:^BOOL {
+        return atomic_load(&rt_ios_metal_active) != 0;
+    } initiallyVisible:initFPS];
+    [self addSubview:_fpsOverlay];
+
+    // 4. Controller / keyboard auto-hide observers
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    for (NSNotificationName name in @[GCControllerDidConnectNotification, GCControllerDidDisconnectNotification,
+                                      GCKeyboardDidConnectNotification, GCKeyboardDidDisconnectNotification]) {
+        [nc addObserver:self selector:@selector(devicesChanged) name:name object:nil];
+    }
+    [nc addObserver:self selector:@selector(releaseAll)
+               name:UIApplicationWillResignActiveNotification object:nil];
+    [self devicesChanged];
+
+    // Schedule 60 Hz tick on NSRunLoopCommonModes so it always runs alongside SDL & sheets.
+    __weak P2ApertureGamepadView *weakSelf = self;
+    _tick = [NSTimer timerWithTimeInterval:1.0 / 60.0 repeats:YES block:^(NSTimer *timer) {
+        (void)timer;
+        [weakSelf step];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_tick forMode:NSRunLoopCommonModes];
     return self;
 }
 
-- (void)devicesChanged {
-    BOOL gamepad = NO;
-    for (GCController *c in GCController.controllers) gamepad |= c.extendedGamepad != nil;
-    // Manette que le jeu verra (sauf pilote MFi de SDL coupé, SDL_JOYSTICK_MFI=0).
-    physicalPad = gamepad && SDL_GetHintBoolean(SDL_HINT_JOYSTICK_MFI, SDL_TRUE);
-    BOOL any = gamepad || GCKeyboard.coalescedKeyboard != nil;
-    if (rt_ios_env_flag("P2_TOUCH_CONTROLS", 0)) any = NO;   // 1 : jamais cachée (essais sur simulateur)
-    if (any != concealed) { concealed = any; [self setNeedsRender]; }
+- (void)dealloc {
+    [_tick invalidate];
+    [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
-// Change d'hôte (fenêtre de SDL ou moitié basse du portrait) sans attendre l'image suivante : le
-// moteur peut rester une seconde sur le changement de taille, et les commandes manquaient
-// pendant ce temps. Appelé par scene_ios.m dès que la disposition des fenêtres change.
-- (void)rehost {
-    UIView *target = (__bridge UIView *)rt_ios_scene_controls_view() ?: sdlHost;
-    if (!target) return;
-    if (self.superview != target) { [target addSubview:self]; [self invalidateLayout]; }
-    BOOL split = target != sdlHost;
-    if (split != splitLayout) { splitLayout = split; [self invalidateLayout]; [self releaseAll]; }
-    if (!CGRectEqualToRect(self.frame, target.bounds)) { self.frame = target.bounds; [self invalidateLayout]; }
-    [self renderIfNeeded];
+- (BOOL)useDeckStyle {
+    return _currentLayout.separated || _currentLayout.onTV;
 }
-// À chaque image : rester devant la vue OpenGL de SDL (ajoutée après la
-// fenêtre), suivre la taille de la fenêtre, tourner la caméra.
-- (void)step {
-    // Portrait sur le grand écran du Duo : les commandes sont dans la moitié basse, fenêtre
-    // à part (scene_ios.m) ; sinon sur la fenêtre de SDL.
-    UIView *host = (__bridge UIView *)rt_ios_scene_controls_view() ?: sdlHost;
-    if (host && self.superview != host) { [host addSubview:self]; [self invalidateLayout]; }
-    BOOL split = host != sdlHost;
-    if (split != splitLayout) { splitLayout = split; [self invalidateLayout]; [self releaseAll]; }
-    CFTimeInterval now = CACurrentMediaTime();
-    // App inactive (lifecycle_ios.m, pause servant la boucle d'UIKit) : comme en
-    // menu, doigts relâchés et plus aucune entrée envoyée au jeu.
-    BOOL ui = rt_ios_game_ui_visible() != 0 || rt_ios_app_state();
-    if (ui != menu) {
-        menu = ui;
-        if (menu) [self releaseAll];
-        [self setNeedsRender];
+
+- (BOOL)effectiveControlsHidden {
+    // Never leave the Duo DS / TV controller deck blank.
+    if ([self useDeckStyle]) return NO;
+    if (_visMode == 2) return YES;
+    if (_visMode == 1) return NO;
+    return _hardwareConnected && !_userRevealedOverHardware;
+}
+
+- (void)devicesChanged {
+#if TARGET_OS_SIMULATOR
+    // Ignore Simulator's host Mac keyboard and virtual controllers so touch controls stay testable.
+    _physicalPad = NO;
+    BOOL any = NO;
+#else
+    BOOL gamepad = NO;
+    for (GCController *c in GCController.controllers) {
+        if (c.extendedGamepad != nil && !c.isSnapshot) gamepad = YES;
     }
-    [self updateFPS:now];
-    [self syncPad];
-    if (pad && rt_ios_move_response() != padResponse) { padResponse = rt_ios_move_response(); [self updateMove]; }
-    [self testStep];
-    // Capteurs de mouvement : orientation de l'écran lue une fois par image.
-    BOOL playing = !menu && !concealed;   // menu vaut aussi pour l'app quittée
-    int orient = rt_ios_backtap_available() || rt_ios_gyro_available() ? [self orientationSign] : 0;
-    {   // Diagnostic : ce que les capteurs voient, à chaque changement (les réglages Gyro et Tapes au dos).
-        static int last_orient = -99, last_playing = -1;
-        if (orient != last_orient || (int)playing != last_playing) {
-            last_orient = orient; last_playing = playing;
-            fprintf(stderr, "[ios] capteurs : orientation %d, en partie %d (menu %d, cachée %d), tapes au dos %s, gyroscope %s\n", orient,
-                    playing, menu, concealed, rt_ios_backtap_available() ? "oui" : "non", rt_ios_gyro_available() ? "oui" : "non");
+    _physicalPad = gamepad && SDL_GetHintBoolean(SDL_HINT_JOYSTICK_MFI, SDL_TRUE);
+    BOOL any = gamepad || (GCKeyboard.coalescedKeyboard != nil);
+#endif
+    if (any != _hardwareConnected) {
+        _hardwareConnected = any;
+        if (any) {
+            _userRevealedOverHardware = NO;
+            [self releaseAll];
+        }
+        [self setNeedsLayout];
+    }
+}
+
+- (void)openSettings {
+    p2_haptics_click(0.45f);
+    p2_savestates_dismiss();
+    [self releaseAll];
+    UIViewController *presenter = p2_scene_overlay_vc() ?: self.window.rootViewController;
+    p2_settings_present(presenter);
+}
+
+// ---- Movable gear button geometry & drag ----
+
+- (CGRect)gearSafeArea {
+    CGRect b = self.bounds;
+    UIEdgeInsets sa = self.safeAreaInsets;
+    CGRect safe = UIEdgeInsetsInsetRect(b, sa);
+    if ([self useDeckStyle]) {
+        CGRect inter = CGRectIntersection(_currentLayout.controls, safe);
+        if (!CGRectIsEmpty(inter)) return inter;
+        return _currentLayout.controls;
+    }
+    return safe;
+}
+
+- (CGPoint)defaultGearCenter {
+    if (!CGRectIsEmpty(_geom.gearRect)) {
+        return CGPointMake(CGRectGetMidX(_geom.gearRect), CGRectGetMidY(_geom.gearRect));
+    }
+    CGRect s = self.gearSafeArea;
+    CGFloat u = MAX(_geom.unit, 0.55);
+    return CGPointMake(CGRectGetMidX(s), CGRectGetMinY(s) + MAX(H_TRIG_Y * u, 20.0));
+}
+
+- (CGRect)gearTravelArea {
+    CGRect s = self.gearSafeArea;
+    if (CGRectIsEmpty(s)) return CGRectZero;
+    CGFloat margin = H_MENU_R * MAX(_geom.unit, 0.55) + 4.0;
+    return CGRectInset(s, MIN(margin, s.size.width * 0.4), MIN(margin, s.size.height * 0.4));
+}
+
+- (BOOL)gearPositionFree:(CGPoint)p {
+    if (self.effectiveControlsHidden) return YES;
+    P2FlatSkinGeometry g = _geom;
+    CGFloat hr = MAX(H_MENU_R * g.unit * 1.4, 22.0);
+    if (pt_dist(p, g.moveCenter) <= g.moveRingR + hr) return NO;
+    if (pt_dist(p, g.faceCenter) <= g.faceGap + g.faceR + hr * 0.7) return NO;
+    CGRect rects[4] = { g.blueRect, g.orangeRect, g.saveRect, g.pauseRect };
+    for (int i = 0; i < 4; i++) {
+        if (rect_dist(p, rects[i]) <= hr * 0.85) return NO;
+    }
+    return YES;
+}
+
+- (CGPoint)resolvedGearCenter {
+    CGRect area = [self gearTravelArea];
+    if (_gearMoved && !CGRectIsEmpty(area)) {
+        CGPoint p = CGPointMake(area.origin.x + _gearNormPos.x * area.size.width,
+                                area.origin.y + _gearNormPos.y * area.size.height);
+        if ([self gearPositionFree:p]) return p;
+    }
+    return [self defaultGearCenter];
+}
+
+- (void)dragGear:(UIPanGestureRecognizer *)pan {
+    UIGestureRecognizerState st = pan.state;
+    _gearDragging = (st == UIGestureRecognizerStateBegan || st == UIGestureRecognizerStateChanged);
+    CGRect area = [self gearTravelArea];
+    if (st == UIGestureRecognizerStateCancelled || st == UIGestureRecognizerStateFailed || CGRectIsEmpty(area)) {
+        _menuButton.center = [self resolvedGearCenter];
+        return;
+    }
+    CGPoint delta = [pan translationInView:self];
+    [pan setTranslation:CGPointZero inView:self];
+    CGPoint target = CGPointMake(MIN(CGRectGetMaxX(area), MAX(CGRectGetMinX(area), _menuButton.center.x + delta.x)),
+                                 MIN(CGRectGetMaxY(area), MAX(CGRectGetMinY(area), _menuButton.center.y + delta.y)));
+    if (_gearDragging) {
+        _menuButton.center = target;
+        return;
+    }
+    if (st == UIGestureRecognizerStateEnded) {
+        CGFloat snapR = MAX(H_MENU_R * _geom.unit * 1.3, 24.0);
+        if (pt_dist(target, [self defaultGearCenter]) <= snapR) {
+            _gearMoved = NO;
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:kGearPositionKey];
+        } else if ([self gearPositionFree:target]) {
+            _gearNormPos = CGPointMake((target.x - area.origin.x) / MAX(area.size.width, 1.0),
+                                       (target.y - area.origin.y) / MAX(area.size.height, 1.0));
+            _gearMoved = YES;
+            [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(_gearNormPos) forKey:kGearPositionKey];
+        }
+        _menuButton.center = [self resolvedGearCenter];
+    }
+}
+
+// ---- Geometry computation ----
+
+- (P2FlatSkinGeometry)computeGeometryForLayout:(P2Layout)layout {
+    CGRect b = self.bounds;
+    UIEdgeInsets sa = self.safeAreaInsets;
+
+    BOOL ds = layout.separated || layout.onTV;
+    CGFloat leftInset = 0.0, rightInset = 0.0;
+    if (!layout.topSafeOnly) {
+        if (ds) {
+            CGFloat side = MAX(sa.left, sa.right);
+            leftInset = side;
+            rightInset = side;
+        } else {
+            // Keep corner-anchored triggers/stick flush to the edges like nxnative/halo-ce-up;
+            // the folded Duo punch-hole & Dynamic Island sit mid-height between top triggers and bottom stick.
+            CGFloat side = MIN(MAX(sa.left, sa.right) * 0.5, 22.0);
+            side = MAX(side, (rt_ios_is_iphone_duo() && sa.bottom > 0) ? 20.0 : 14.0);
+            leftInset = side;
+            rightInset = side;
         }
     }
-    [self backTapStep:orient playing:playing now:now];
-    [self gyroStep:orient playing:playing now:now];
-    [self quickSaveStep:now];
-    if (playing && now - hapticPreparedAt > 1) {
-        hapticPreparedAt = now;
-        haptic_prepare();
-    }
-    if (host.subviews.lastObject != self) [host bringSubviewToFront:self];
-    if (!CGRectEqualToRect(self.frame, host.bounds)) { self.frame = host.bounds; [self invalidateLayout]; }
-    [self renderIfNeeded];
-    if (trackpad) return;   // trackpad : mouvements envoyés au glissement (touchesMoved)
-    for (P2Finger *f in fingers.objectEnumerator) {
-        if (f.role != ROLE_LOOK) continue;
-        CGFloat x, y; [self deflectionOf:f x:&x y:&y];
-        float scale = kStickLook * look_speed();   // quadratique : lent près du centre pour viser
-        [self lookBy:(float)(x * fabs(x)) * scale y:(float)(-y * fabs(y)) * scale];
-    }
-}
-// +1 : axe y de l'appareil vers la droite de l'écran ; -1 : vers la gauche ;
-// RT_BACKTAP_PORTRAIT : téléphone droit (axe x vers la droite) ; 0 : autre (tête en bas).
-- (int)orientationSign {
-    UIInterfaceOrientation o = self.window.windowScene.interfaceOrientation;
-    return o == UIInterfaceOrientationLandscapeLeft ? 1 : o == UIInterfaceOrientationLandscapeRight ? -1
-         : o == UIInterfaceOrientationPortrait ? RT_BACKTAP_PORTRAIT : 0;
-}
-// Mouvement de souris relatif, fractions de comptes reportées.
-- (void)lookBy:(float)x y:(float)y {
-    lookCarry[0] += x; lookCarry[1] += y;
-    int dx = (int)lookCarry[0], dy = (int)lookCarry[1];
-    lookCarry[0] -= (float)dx; lookCarry[1] -= (float)dy;
-    if (!dx && !dy) return;
-    rt_ios_backtap_look(labs((long)dx) + labs((long)dy));   // règle « mauvais côté » du jeu de données
-    SDL_Event e = {0};
-    e.type = SDL_MOUSEMOTION;
-    e.motion.xrel = dx; e.motion.yrel = dy;
-    [self push:&e];
-}
-// Tape au dos acceptée : appui, puis relâchement après P2_BACKTAP_HOLD et au
-// moins deux images (Held). Passe par action: comme un bouton tenu : si un
-// doigt tient déjà ce portail, rien n'est renvoyé au jeu.
-- (void)backTapStep:(int)orient playing:(BOOL)playing now:(CFTimeInterval)now {
-    if (!rt_ios_backtap_available()) return;
-    rt_ios_backtap_set_state(orient, playing);
-    rt_ios_backtap_run(sensors_wanted(&backtapIdleSince, playing, now));
-    int side = rt_ios_backtap_take();
-    if (side && playing && !heldTap.active) {
-        held_begin(&heldTap, side < 0 ? MOUSE_LEFT : MOUSE_RIGHT);
-        [self action:(Action)heldTap.code down:YES];
-        [self setNeedsRender];   // le bouton du portail s'allume
-    }
-    [self backTapRelease:NO];
-}
-// Visée au gyroscope : mouvement envoyé comme celui du stick ; hors partie,
-// ce qui reste est jeté.
-- (void)gyroStep:(int)orient playing:(BOOL)playing now:(CFTimeInterval)now {
-    if (!rt_ios_gyro_available()) return;
-    rt_ios_gyro_set_orient(orient);
-    rt_ios_gyro_run(sensors_wanted(&gyroIdleSince, playing, now));
-    double d[2];
-    rt_ios_gyro_take(d);
-    if (playing) [self lookBy:(float)d[0] y:(float)d[1]];
-}
-// Sauvegarde rapide : un appui court sauvegarde (F6), un appui d'une demi-seconde
-// charge la dernière sauvegarde rapide (F9, « load quick » dans les touches par
-// défaut de HL2), avec une vibration. La touche est donc envoyée au relâchement,
-// ou au bout du délai, puis tenue 50 ms et au moins deux images, comme une
-// tape au dos (Held). Un toucher annulé par iOS (appel, geste système) ou un
-// menu qui s'ouvre ne sauvegarde pas.
-static const CFTimeInterval kQuickLoadHold = 0.5;
-- (void)tapKey:(SDL_Scancode)code {
-    if (heldKey.active) [self key:(SDL_Scancode)heldKey.code down:NO];
-    [self key:code down:YES];
-    held_begin(&heldKey, code);
-}
-- (void)quickSaveStep:(CFTimeInterval)now {
-    if (heldKey.active && held_due(&heldKey, 0.05)) {
-        [self key:(SDL_Scancode)heldKey.code down:NO];
-        heldKey.active = 0;
-    }
-    if (quickSaveAt && !quickLoaded && now - quickSaveAt >= kQuickLoadHold) {
-        quickLoaded = YES;
-        [self tapKey:SDL_SCANCODE_F9];
-        haptic_fire();
-    }
-}
-- (void)quickSave:(BOOL)down {
-    if (down) { quickSaveAt = CACurrentMediaTime(); quickLoaded = NO; return; }
-    if (quickSaveAt && !quickLoaded && !cancelling) [self tapKey:SDL_SCANCODE_F6];
-    quickSaveAt = 0;
-}
-- (void)backTapRelease:(BOOL)now {
-    if (!heldTap.active) return;
-    if (!now && !held_due(&heldTap, rt_ios_backtap_hold())) return;
-    [self action:(Action)heldTap.code down:NO];
-    heldTap.active = 0;
-    [self setNeedsRender];
-}
-- (void)toggleLookMode {
-    trackpad = !trackpad;
-    [NSUserDefaults.standardUserDefaults setBool:trackpad forKey:kTrackpadKey];
-    lookCarry[0] = lookCarry[1] = 0;
-    [self invalidateLayout];   // l'icône du mode change
+    CGFloat topInset = layout.separated ? 0.0 : MAX(sa.top, rt_ios_is_iphone_duo() ? 12.0 : 6.0);
+    CGFloat bottomInset = ds ? MAX(sa.bottom, 6.0) : MAX(sa.bottom * 0.4, 6.0);
+
+    CGRect safeBounds = UIEdgeInsetsInsetRect(b, UIEdgeInsetsMake(topInset, leftInset, bottomInset, rightInset));
+    CGRect safe = CGRectIntersection(layout.controls, safeBounds);
+    if (CGRectIsEmpty(safe) || safe.size.width < 120.0 || safe.size.height < 80.0) safe = layout.controls;
+
+    // Cap upper scale cleanly at 1.12 so controls stay crisp & refined on unfolded 951pt display.
+    CGFloat u = MIN(MIN(safe.size.height / 430.0, safe.size.width / 700.0), 1.12);
+    u = MAX(u, 0.48);
+
+    CGFloat minX = CGRectGetMinX(safe);
+    CGFloat maxX = CGRectGetMaxX(safe);
+    CGFloat minY = CGRectGetMinY(safe);
+    CGFloat maxY = CGRectGetMaxY(safe);
+    CGFloat midX = CGRectGetMidX(safe);
+
+    P2FlatSkinGeometry g;
+    memset(&g, 0, sizeof(g));
+    g.isDeck = ds;
+    g.unit = u;
+    g.bounds = b;
+    CGFloat deckTop = layout.onTV ? b.origin.y : MIN(layout.foldTop, layout.controls.origin.y);
+    g.deckRect = CGRectMake(b.origin.x, deckTop, b.size.width, CGRectGetMaxY(b) - deckTop);
+    g.controlsRect = layout.controls;
+    g.foldLineY = layout.onTV ? b.origin.y : layout.foldTop;
+
+    // Bottom-left dynamic analog walk stick
+    g.moveRingR  = H_STICK_R * u;
+    g.moveKnobR  = H_KNOB_R * u;
+    g.moveCenter = CGPointMake(minX + H_STICK_X * u, maxY - H_PAD_Y * u);
+
+    // Bottom-right Portal 2 action diamond (Jump / Use / Crouch / Zoom)
+    g.faceGap    = H_FACE_GAP * u;
+    g.faceR      = H_FACE_R * u;
+    g.faceCenter = CGPointMake(maxX - H_FACE_X * u, maxY - H_PAD_Y * u);
+
+    // Floating swipe-to-look reticle
+    g.lookRingR  = H_LOOK_R * u;
+    g.lookKnobR  = H_LOOK_KNOB_R * u;
+    g.lookCenter = CGPointMake(midX + safe.size.width * 0.22, CGRectGetMidY(safe));
+
+    // Top row: BLUE (left shoulder) · SAVE · Gear · PAUSE (center) · ORANGE (right shoulder)
+    CGFloat rowY  = minY + MAX(H_TRIG_Y * u, ds ? 24.0 : 20.0);
+    CGFloat trigW = 98.0 * u, trigH = 36.0 * u;
+    CGFloat blueMinX   = minX + 6.0 * u;
+    CGFloat orangeMaxX = maxX - 6.0 * u;
+    // On folded iPhone Duo cover, the camera dot sits in the top-left (or top-right) corner;
+    // nudge only the affected corner trigger clear of the dot without squishing the analog stick.
+    if (!ds && sa.left > 50.0)  blueMinX   = MAX(blueMinX,   sa.left - 8.0);
+    if (!ds && sa.right > 50.0) orangeMaxX = MIN(orangeMaxX, CGRectGetMaxX(b) - (sa.right - 8.0));
+
+    g.blueRect   = CGRectMake(blueMinX,              rowY - trigH * 0.5, trigW, trigH);
+    g.orangeRect = CGRectMake(orangeMaxX - trigW,    rowY - trigH * 0.5, trigW, trigH);
+
+    CGFloat pillW = 58.0 * u, pillH = 28.0 * u;
+    CGFloat mr    = MAX(H_MENU_R * u, 16.0);
+    CGFloat pillDx = MAX(H_PILL_DX * u, mr + pillW * 0.5 + 8.0);
+    g.saveRect  = CGRectMake(midX - pillDx - pillW * 0.5, rowY - pillH * 0.5, pillW, pillH);
+    g.pauseRect = CGRectMake(midX + pillDx - pillW * 0.5, rowY - pillH * 0.5, pillW, pillH);
+    g.gearRect  = CGRectMake(midX - mr, rowY - mr, mr * 2.0, mr * 2.0);
+
+    g.hideControls = self.effectiveControlsHidden || (!ds && _menuVisible);
+    g.crouchLatched = _crouchLatched;
+    return g;
 }
 
-// Hors partie, les doigts passent à la vue de SDL (clics dans les menus).
+- (void)rehost {
+    UIView *target = p2_scene_overlay_view() ?: _sdlHost;
+    if (!target) return;
+    if (self.superview != target) {
+        [target addSubview:self];
+    }
+    P2Layout next = p2_scene_current_layout();
+    if (CGRectIsEmpty(next.controls)) {
+        next = (P2Layout){ target.bounds, target.bounds, NO, NO, NO, NO, 0 };
+    }
+    BOOL splitChanged = (next.separated != _currentLayout.separated) || (next.onTV != _currentLayout.onTV);
+    _currentLayout = next;
+    if (splitChanged) [self releaseAll];
+    if (!CGRectEqualToRect(self.frame, target.bounds)) {
+        self.frame = target.bounds;
+    }
+    [self setNeedsLayout];
+    [self layoutIfNeeded];
+}
+
+- (void)safeAreaInsetsDidChange {
+    [super safeAreaInsetsDidChange];
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (CGRectIsEmpty(self.bounds)) return;
+    CGFloat scale = MAX(self.window.screen.scale ?: UIScreen.mainScreen.scale, 1.0);
+    P2FlatSkinGeometry g = [self computeGeometryForLayout:_currentLayout];
+    _geom = g;
+
+    BOOL showSkin = g.isDeck || !_menuVisible;
+    [_skin configureActive:showSkin geometry:g scale:scale];
+
+    // Flat top-center movable Gear button
+    CGFloat u = g.unit;
+    CGFloat mr = MAX(H_MENU_R * u, 16.0);
+    _menuButton.bounds = CGRectMake(0, 0, mr * 2.0, mr * 2.0);
+    _menuButton.layer.cornerRadius = mr;
+    _menuButton.backgroundColor = g.isDeck
+        ? [UIColor colorWithRed:0.13 green:0.15 blue:0.19 alpha:1.0]
+        : [UIColor colorWithRed:0.055 green:0.070 blue:0.095 alpha:0.46];
+    _menuButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:(g.isDeck ? 0.22 : 0.34)].CGColor;
+    UIImageSymbolConfiguration *symCfg =
+        [UIImageSymbolConfiguration configurationWithPointSize:MAX(13.5 * u, 13.0) weight:UIImageSymbolWeightMedium];
+    [_menuButton setImage:[UIImage systemImageNamed:@"gearshape.fill" withConfiguration:symCfg]
+                 forState:UIControlStateNormal];
+    if (!_gearDragging) {
+        _menuButton.center = [self resolvedGearCenter];
+    }
+
+    // Guaranteed non-overlapping FPS badge placement
+    UIEdgeInsets sa = self.safeAreaInsets;
+    CGFloat fpsW = 78.0, fpsH = 22.0;
+    CGRect fpsFrame;
+    if (_currentLayout.separated) {
+        CGFloat gx = MAX(CGRectGetMinX(_currentLayout.game), sa.left) + 10.0;
+        CGFloat gy = MAX(CGRectGetMinY(_currentLayout.game), sa.top) + 6.0;
+        fpsFrame = CGRectMake(gx, gy, fpsW, fpsH);
+    } else if (!_currentLayout.onTV && (_menuVisible || self.effectiveControlsHidden)) {
+        fpsFrame = CGRectMake(MAX(sa.left, 16.0) + 8.0, MAX(sa.top, 10.0) + 4.0, fpsW, fpsH);
+    } else {
+        CGFloat x = CGRectGetMaxX(g.blueRect) + 8.0;
+        CGFloat y = CGRectGetMidY(g.blueRect) - fpsH * 0.5;
+        if (x + fpsW > CGRectGetMinX(g.saveRect) - 6.0) {
+            x = CGRectGetMinX(g.blueRect);
+            y = CGRectGetMaxY(g.blueRect) + 8.0;
+        }
+        fpsFrame = CGRectMake(x, y, fpsW, fpsH);
+    }
+    [_fpsOverlay placeWithFrame:fpsFrame];
+    [self bringSubviewToFront:_fpsOverlay];
+    [self bringSubviewToFront:_menuButton];
+
+    [self applyInputStateWithHaptics:NO];
+}
+
+// ---- Hit-testing: let Portal 2 menus receive direct taps cleanly! ----
+
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    return menu ? nil : [super hitTest:point withEvent:event];
-}
-- (void)releaseAll {
-    quickSaveAt = 0;   // un menu qui s'ouvre n'est pas un appui court : pas de sauvegarde
-    for (P2Finger *f in fingers.objectEnumerator) if (f.role == ROLE_BUTTON && !f.toggle) [self action:f.action down:NO];
-    for (int a = 0; a < ACTION_COUNT; ++a) [self untoggle:(Action)a];
-    [self backTapRelease:YES];
-    [fingers removeAllObjects];
-    [self updateMove];
+    CGPoint gp = [self convertPoint:point toView:_menuButton];
+    if (!_menuButton.hidden && CGRectContainsPoint(CGRectInset(_menuButton.bounds, -10.0, -10.0), gp)) {
+        return _menuButton;
+    }
+    CGPoint fp = [self convertPoint:point toView:_fpsOverlay];
+    if (!_fpsOverlay.hidden && CGRectContainsPoint(_fpsOverlay.bounds, fp)) {
+        return _fpsOverlay;
+    }
+    if (_settingsOpen) return nil;
+
+    // DS split: upper game half passes straight through to SDL for direct menu touches;
+    // lower flat deck claims touches inside deckRect.
+    if (_currentLayout.separated) {
+        return CGRectContainsPoint(_geom.deckRect, point) ? self : nil;
+    }
+    if (_currentLayout.onTV) return self;
+
+    // Landscape overlay: during menus / pause / loading pass taps straight to SDL.
+    if (_menuVisible) return nil;
+
+    // If hidden by hardware controller in Auto mode, intercept tap to reveal virtual pad cleanly.
+    if (_visMode == 2) return nil;
+    return [super hitTest:point withEvent:event];
 }
 
-// ---- événements SDL ----
-// Pousse un événement pour la fenêtre du jeu (windowID selon son type).
-- (void)push:(SDL_Event *)e {
+// ---- SDL event pushing ----
+
+- (void)pushSDL:(SDL_Event *)e {
     switch (e->type) {
-    case SDL_KEYDOWN: case SDL_KEYUP: e->key.windowID = windowID; break;
-    case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: e->button.windowID = windowID; break;
-    case SDL_MOUSEMOTION: e->motion.windowID = windowID; break;
-    case SDL_MOUSEWHEEL: e->wheel.windowID = windowID; break;
-    default: break;
+        case SDL_KEYDOWN: case SDL_KEYUP: e->key.windowID = _windowID; break;
+        case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: e->button.windowID = _windowID; break;
+        case SDL_MOUSEMOTION: e->motion.windowID = _windowID; break;
+        case SDL_MOUSEWHEEL: e->wheel.windowID = _windowID; break;
+        default: break;
     }
     SDL_PushEvent(e);
 }
-- (void)key:(SDL_Scancode)code down:(BOOL)down {
+
+- (void)sendKey:(SDL_Scancode)code down:(BOOL)down {
     SDL_Event e = {0};
     e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
     e.key.state = down ? SDL_PRESSED : SDL_RELEASED;
-    e.key.keysym.scancode = code; e.key.keysym.sym = SDL_GetKeyFromScancode(code);
-    [self push:&e];
+    e.key.keysym.scancode = code;
+    e.key.keysym.sym = SDL_GetKeyFromScancode(code);
+    [self pushSDL:&e];
 }
-// Position en points de la fenêtre SDL (sdl_ios.m la convertit en pixels).
-- (void)mouseButton:(Uint8)button down:(BOOL)down at:(CGPoint)p {
+
+- (void)sendMouseButton:(Uint8)button down:(BOOL)down {
+    if (_menuVisible && down) return; // Never misfire portal clicks into Portal 2 menus.
+    int w = 0, h = 0;
+    SDL_GetWindowSize(_sdlWindow, &w, &h);
     SDL_Event e = {0};
     e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
     e.button.button = button;
-    e.button.state = down ? SDL_PRESSED : SDL_RELEASED; e.button.clicks = 1;
-    e.button.x = (Sint32)p.x; e.button.y = (Sint32)p.y;
-    [self push:&e];
+    e.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+    e.button.clicks = 1;
+    e.button.x = w / 2;
+    e.button.y = h / 2;
+    [self pushSDL:&e];
 }
-// Molette (armes de HL2) : un cran, vers le haut (invprev) ou le bas (invnext).
-- (void)wheel:(int)y {
+
+- (void)tapKey:(SDL_Scancode)code {
+    if (_heldKey.active) [self sendKey:(SDL_Scancode)_heldKey.code down:NO];
+    [self sendKey:code down:YES];
+    held_begin(&_heldKey, code);
+}
+
+- (void)lookByX:(float)x y:(float)y {
+    _lookCarry[0] += x;
+    _lookCarry[1] += y;
+    int dx = (int)_lookCarry[0];
+    int dy = (int)_lookCarry[1];
+    _lookCarry[0] -= (float)dx;
+    _lookCarry[1] -= (float)dy;
+    if (!dx && !dy) return;
     SDL_Event e = {0};
-    e.type = SDL_MOUSEWHEEL;
-    e.wheel.y = y; e.wheel.preciseY = (float)y; e.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
-    [self push:&e];
+    e.type = SDL_MOUSEMOTION;
+    e.motion.xrel = dx;
+    e.motion.yrel = dy;
+    [self pushSDL:&e];
 }
-- (void)action:(Action)action down:(BOOL)down {
-    int before = held[action];
-    held[action] = MAX(0, held[action] + (down ? 1 : -1));
-    if ((before > 0) == (held[action] > 0)) return;
-    CGPoint centre = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
-    switch (action) {
-    case RT_TOUCH_JUMP: [self key:SDL_SCANCODE_SPACE down:down]; break;
-    case RT_TOUCH_CROUCH: [self key:SDL_SCANCODE_LCTRL down:down]; break;
-    case RT_TOUCH_USE: [self key:SDL_SCANCODE_E down:down]; break;
-    case RT_TOUCH_PAUSE: [self key:SDL_SCANCODE_ESCAPE down:down]; break;
-    case RT_TOUCH_FIRE: [self mouseButton:SDL_BUTTON_LEFT down:down at:centre]; if (down) haptic_fire(); break;
-    case RT_TOUCH_ALT_FIRE: [self mouseButton:SDL_BUTTON_RIGHT down:down at:centre]; if (down) haptic_fire(); break;
-    case RT_TOUCH_LOOK_MODE: if (down) [self toggleLookMode]; break;
-    case RT_TOUCH_FLAG_ERROR: if (down) { rt_ios_backtap_flag(); flagAt = CACurrentMediaTime(); flagLit = YES; [self setNeedsRender]; } break;
-    case RT_TOUCH_RELOAD: [self key:SDL_SCANCODE_R down:down]; break;
-    case RT_TOUCH_SPRINT: [self key:SDL_SCANCODE_LSHIFT down:down]; break;
-    case RT_TOUCH_FLASHLIGHT: [self key:SDL_SCANCODE_F down:down]; break;
-    case RT_TOUCH_QUICKSAVE: [self quickSave:down]; break;
-    case RT_TOUCH_WEAPON_PREV: if (down) [self wheel:1]; break;
-    case RT_TOUCH_WEAPON_NEXT: if (down) [self wheel:-1]; break;
-    default: break;
-    }
-}
-- (void)untoggle:(Action)action {
-    if (!toggled[action]) return;
-    toggled[action] = NO;
-    [self action:action down:NO];
-    [self setNeedsRender];
-}
-- (void)setDirections:(const BOOL *)wanted {
+
+- (void)setWASD:(const BOOL *)wanted {
     static const SDL_Scancode codes[4] = {SDL_SCANCODE_W, SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D};
-    for (int i = 0; i < 4; ++i)
-        if (wanted[i] != wasd[i]) { wasd[i] = wanted[i]; [self key:codes[i] down:wanted[i]]; }
+    for (int i = 0; i < 4; ++i) {
+        if (wanted[i] != _wasd[i]) {
+            _wasd[i] = wanted[i];
+            [self sendKey:codes[i] down:wanted[i]];
+        }
+    }
 }
 
-// ---- disposition (points, dans la zone sûre) ----
-// Marges minimales (points) sur l'iPhone Duo seulement : il ne déclare aucun écart sur les côtés
-// ni en haut en paysage ; sans plancher, la pause, le mode de la caméra et le compteur d'images,
-// posés à quelques points du bord, sont rognés par les coins. Les autres appareils (iPhone, iPad)
-// gardent leur zone sûre, comme avant.
-static const CGFloat kMinSideInset = 28, kMinVerticalInset = 20;
-// Moitié basse du portrait coupé en deux : son bord haut est au milieu de l'écran (pas de coin
-// à éviter), et ses coins du bas sont couverts par les 34 pt de la barre d'accueil.
-static const CGFloat kSplitSideInset = 20;
-- (CGRect)area {
-    UIEdgeInsets safe = self.safeAreaInsets;
-    if (safe.bottom > 0 && rt_ios_is_iphone_duo()) {
-        CGFloat side = splitLayout ? kSplitSideInset : kMinSideInset;
-        safe.left = MAX(safe.left, side); safe.right = MAX(safe.right, side);
-        safe.top = splitLayout ? safe.top : MAX(safe.top, kMinVerticalInset);
-    }
-    return UIEdgeInsetsInsetRect(self.bounds, safe);
-}
-- (CGFloat)stickRadius { return MIN(66, self.area.size.height * .15); }
-- (CGPoint)restingStick:(BOOL)right {
-    CGRect a = self.area;
-    // HL2 : stick de la caméra plus au centre, à l'écart de la grappe du tir.
-    CGFloat x = rt_touch_stick_rest(rt_ios_current_game()->layout, right, splitLayout);
-    return CGPointMake(CGRectGetMinX(a) + a.size.width * x, CGRectGetMinY(a) + a.size.height * .72);
-}
-// Les tapes au dos tirent les portails : leurs boutons ne servent que sans
-// elles, sauf choix contraire (P2_PORTAL_BUTTONS=1 toujours, =0 jamais).
-// Décidé une fois, après le démarrage des capteurs (initWithWindow:).
-static BOOL portal_buttons(void) { return RT_IOS_ENV_FLAG("P2_PORTAL_BUTTONS", !rt_ios_backtap_available()); }
-// Couleurs et icônes de la surcouche, créées une fois : renderIfNeeded est
-// appelé à chaque mouvement de doigt (jusqu'à 120 fois par seconde).
-static UIColor *blue, *orange, *ink, *icon_tint, *stick_ink, *line_ink, *red, *flag_red;
-static void palette_init(void) {
-    if (blue) return;
-    blue = [UIColor colorWithRed:.16 green:.55 blue:1 alpha:.6]; orange = [UIColor colorWithRed:1 green:.55 blue:.05 alpha:.6];
-    red = [UIColor colorWithRed:.75 green:.12 blue:.08 alpha:.45];          // tir de HL2
-    flag_red = [UIColor colorWithRed:.6 green:.08 blue:.08 alpha:.45];      // ✗ du jeu de données
-    ink = [UIColor colorWithWhite:0 alpha:.35];   // fond sombre : icônes lisibles sur un mur clair
-    icon_tint = [UIColor colorWithWhite:1 alpha:.85];
-    stick_ink = [UIColor colorWithWhite:1 alpha:.3]; line_ink = [UIColor colorWithWhite:1 alpha:.45];
-}
-// Bitmap transparent de cette taille (points), à l'échelle de l'écran.
-static UIImage *render_bitmap(CGSize size, void (^draw)(CGContextRef c)) {
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
-    format.scale = UIScreen.mainScreen.scale; format.opaque = NO;
-    format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
-    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) { draw(context.CGContext); }];
-}
-// Icône SF Symbols teintée, par (nom, taille en points) : au plus une par
-// bouton et par taille (deux pour le mode de la caméra).
-static UIImage *icon_image(NSString *symbol, CGFloat point_size) {
-    static struct { NSString *symbol; CGFloat size; UIImage *image; } cache[20];
-    static int count;
-    for (int i = 0; i < count; ++i)
-        if (cache[i].size == point_size && [cache[i].symbol isEqualToString:symbol]) return cache[i].image;
-    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:point_size
-                                                                                         weight:UIImageSymbolWeightBold];
-    UIImage *tinted = [[UIImage systemImageNamed:symbol withConfiguration:config]
-                       imageWithTintColor:icon_tint renderingMode:UIImageRenderingModeAlwaysOriginal];
-    // Rendue une fois en bitmap à l'échelle de l'écran : le CGImage d'une icône
-    // SF Symbols n'a pas sa teinte, et c'est lui que prend le calque.
-    UIImage *image = render_bitmap(tinted.size, ^(CGContextRef c) {
-        (void)c; [tinted drawInRect:CGRectMake(0, 0, tinted.size.width, tinted.size.height)];
-    });
-    if (count < (int)(sizeof(cache) / sizeof(*cache))) cache[count++] = (typeof(cache[0])){symbol, point_size, image};
-    return image;
-}
-// Disposition des boutons dans la zone courante (layout:), calculée une fois
-// par changement de zone ou de mode de la caméra.
-- (int)buttons:(Button *)b {
-    CGRect a = self.area;
-    palette_init();
-    int count;
-    const rt_touch_button *layout = rt_touch_layout(rt_ios_current_game()->layout, &count);
-    int n = 0;
-    for (int i = 0; i < count && n < MAX_BUTTONS; ++i) {
-        const rt_touch_button *t = &layout[i];
-        if ((t->flags & RT_TOUCH_PORTAL) && !portal_buttons()) continue;
-        if ((t->flags & RT_TOUCH_DATASET) && !rt_ios_backtap_dataset_on()) continue;
-        double cx, cy;
-        rt_touch_place(t, CGRectGetMinX(a), CGRectGetMinY(a), a.size.width, a.size.height, &cx, &cy);
-        UIColor *color = t->color == RT_TOUCH_BLUE ? blue : t->color == RT_TOUCH_ORANGE ? orange
-                       : t->color == RT_TOUCH_RED ? red : t->color == RT_TOUCH_FLAG ? flag_red : ink;
-        // Mode de la caméra : l'icône montre le mode actuel.
-        NSString *symbol = t->action == RT_TOUCH_LOOK_MODE ? (trackpad ? @"hand.draw.fill" : @"r.joystick.fill")
-                         : t->symbol ? @(t->symbol) : nil;
-        b[n++] = (Button){t->action, symbol, color, CGPointMake(cx, cy), t->size, t->flags};
-    }
-    return n;
-}
-- (void)invalidateLayout { layoutValid = NO; [self setNeedsRender]; }
-// Boutons de la disposition courante (tableau interne) et leur nombre.
-- (int)layout:(Button **)out {
-    if (!layoutValid) { layoutCount = [self buttons:layoutButtons]; layoutValid = YES; }
-    *out = layoutButtons;
-    return layoutCount;
-}
-// Indice du bouton sous ce point dans la disposition, ou -1.
-- (int)buttonAt:(CGPoint)p {
-    Button *b; int n = [self layout:&b];
-    for (int i = 0; i < n; ++i) if (hypot(p.x - b[i].at.x, p.y - b[i].at.y) < b[i].size * .62) return i;
-    return -1;
-}
-
-// ---- doigts ----
-// Inclinaison du stick tenu par ce doigt, de -1 à 1 par axe (y vers le haut),
-// zone morte de 15 % retranchée.
-- (void)deflectionOf:(P2Finger *)f x:(CGFloat *)x y:(CGFloat *)y {
-    CGFloat dx = f.at.x - f.start.x, dy = f.start.y - f.at.y, r = self.stickRadius, dist = hypot(dx, dy);
-    if (dist > r) { dx *= r / dist; dy *= r / dist; dist = r; }
-    CGFloat dead = r * .15;
-    if (dist < dead) { *x = *y = 0; return; }
-    CGFloat k = (dist - dead) / (r - dead) / dist;
-    *x = dx * k; *y = dy * k;
-}
-- (void)updateMove {
-    BOOL wanted[4] = {NO, NO, NO, NO};
-    CGFloat ax = 0, ay = 0;
-    for (P2Finger *f in fingers.objectEnumerator) {
-        if (f.role != ROLE_MOVE) continue;
-        CGFloat x, y; [self deflectionOf:f x:&x y:&y];
-        ax = x; ay = y;
-        if (hypot(x, y) < .2) continue;
-        CGFloat angle = atan2(y, x);   // secteurs de 45° : les diagonales enfoncent deux touches
-        wanted[0] |= angle > M_PI / 8 && angle < M_PI - M_PI / 8;
-        wanted[2] |= angle < -M_PI / 8 && angle > -M_PI + M_PI / 8;
-        wanted[3] |= fabs(angle) < 3 * M_PI / 8;
-        wanted[1] |= fabs(angle) > 5 * M_PI / 8;
-    }
-    if (testMove) {   // essai (touch_test.m)
-        double angle = rt_ios_touch_test_angle();
-        ax = testMove * sin(angle); ay = testMove * cos(angle);
-        memset(wanted, 0, sizeof(wanted)); wanted[testMove > 0 ? 0 : 2] = YES;
-    }
-    if (pad) { [self padX:ax y:ay]; memset(wanted, 0, sizeof(wanted)); }
-    [self setDirections:wanted];
-}
-// Mode d'essai (simulateur, touch_test.m) : clic d'essai, puis inclinaison imposée.
-- (void)testStep {
-    double x, y;
-    switch (rt_ios_touch_test_click(menu, &x, &y)) {
-    case 1: {   // survol, puis appui et relâchement sur des images distinctes
-        SDL_Event e = {0};
-        e.type = SDL_MOUSEMOTION;
-        e.motion.x = (Sint32)x; e.motion.y = (Sint32)y;
-        [self push:&e];
-        break;
-    }
-    case 2: [self mouseButton:SDL_BUTTON_LEFT down:YES at:CGPointMake(x, y)]; break;
-    case 3: [self mouseButton:SDL_BUTTON_LEFT down:NO at:CGPointMake(x, y)]; break;
-    default: break;
-    }
-    double move;
-    if (rt_ios_touch_test_step(menu, pad != NULL || padRefused, &move)) { testMove = (CGFloat)move; [self updateMove]; }
-}
-
-// ---- manette virtuelle ----
-// Présente tant qu'aucune vraie manette n'est connectée, une fois les manettes
-// de SDL initialisées par le jeu (inputsystem) : elle lui arrive comme une
-// manette branchée en cours de partie.
-- (void)syncPad {
-    if (rt_ios_touch_test_wasd()) padRefused = YES;   // essai témoin : touches W/A/S/D
-    BOOL wanted = !physicalPad && !padRefused && SDL_WasInit(SDL_INIT_GAMECONTROLLER);
-    if (wanted && !pad) {
-        if (!(pad = virtual_pad())) padRefused = YES;
-        rt_ios_move_response_linear(pad != NULL);
-        padAxes[0] = padAxes[1] = 0;
-        [self updateMove];
-    } else if (!wanted && pad) {
-        remove_virtual_pad(pad);
-        pad = NULL;
+- (void)syncVirtualPad {
+    if (rt_ios_touch_test_wasd()) _vpadRefused = YES;
+    BOOL wanted = !_physicalPad && !_vpadRefused && SDL_WasInit(SDL_INIT_GAMECONTROLLER);
+    if (wanted && !_vpad) {
+        if (!(_vpad = create_virtual_pad())) _vpadRefused = YES;
+        rt_ios_move_response_linear(_vpad != NULL);
+        _vpadAxes[0] = _vpadAxes[1] = 0;
+    } else if (!wanted && _vpad) {
+        remove_virtual_pad(_vpad);
+        _vpad = NULL;
         rt_ios_move_response_linear(0);
-        [self updateMove];   // le stick repasse aux touches
     }
 }
-// Inclinaison (-1..1 après zone morte, y vers le haut) -> axe gauche de SDL
-// (y vers le bas). Le jeu (in_joystick.cpp du client) calcule par axe
-// t = (|axe| - 0,15) / 0,85 (seuils joy_forwardthreshold/joy_sidethreshold),
-// applique la courbe joy_response_move puis avance de 175 × t unités/s
-// (mesuré dans le simulateur). On inverse ce calcul pour que la vitesse suive
-// l'inclinaison, de 40 à 175 unités/s : sous 40, le frottement du sol de
-// Source l'emporte sur l'accélération (sv_friction × sv_stopspeed /
-// sv_accelerate) et le joueur ne fait que glisser.
-static const CGFloat kMinWalk = 40.0 / 175, kAxisThreshold = .15;
-// Composante de vitesse voulue (-1..1, en vitesse de marche) -> axe SDL.
-static Sint16 axis_value(CGFloat speed, int response) {
-    CGFloat s = fmin(1, fabs(speed)), t = s;
-    if (s < 1e-3) return 0;
-    // Réponse 5 (si le passage en linéaire a échoué) : t réduit de moitié
-    // jusqu'à 0,6 ; les vitesses entre 30 et 60 % sont inaccessibles, la plus
-    // proche est prise.
-    if (response != 0) t = s <= .3 ? 2 * s : s < .45 ? .6 : fmax(s, .601);
-    return (Sint16)lround(copysign(kAxisThreshold + (1 - kAxisThreshold) * fmin(1, t), speed) * 32767);
+
+- (void)sendWalkX:(CGFloat)x y:(CGFloat)y {
+    BOOL wanted[4] = {NO, NO, NO, NO};
+    if (hypot(x, y) >= 0.18) {
+        CGFloat angle = atan2(y, x);
+        wanted[0] = angle > M_PI / 8.0 && angle < M_PI - M_PI / 8.0;
+        wanted[2] = angle < -M_PI / 8.0 && angle > -M_PI + M_PI / 8.0;
+        wanted[3] = fabs(angle) < 3.0 * M_PI / 8.0;
+        wanted[1] = fabs(angle) > 5.0 * M_PI / 8.0;
+    }
+    if (_vpad) {
+        CGFloat d = fmin(1.0, hypot(x, y));
+        CGFloat m = d > 0.0 ? (kMinWalk + (1.0 - kMinWalk) * d) / d : 0.0;
+        int resp = rt_ios_move_response();
+        Sint16 v[2] = {encode_walk_axis(x * m, resp), encode_walk_axis(-y * m, resp)};
+        for (int i = 0; i < 2; ++i) {
+            if (v[i] != _vpadAxes[i]) {
+                _vpadAxes[i] = v[i];
+                SDL_JoystickSetVirtualAxis(_vpad, i, v[i]);
+            }
+        }
+        memset(wanted, 0, sizeof(wanted));
+    }
+    [self setWASD:wanted];
 }
-- (void)padX:(CGFloat)x y:(CGFloat)y {
-    CGFloat d = fmin(1, hypot(x, y)), m = d > 0 ? (kMinWalk + (1 - kMinWalk) * d) / d : 0;
-    int response = rt_ios_move_response();
-    Sint16 v[2] = {axis_value(x * m, response), axis_value(-y * m, response)};
-    for (int i = 0; i < 2; ++i)
-        if (v[i] != padAxes[i]) { padAxes[i] = v[i]; SDL_JoystickSetVirtualAxis(pad, i, v[i]); }
-}
-- (BOOL)roleTaken:(Role)role {
-    for (P2Finger *f in fingers.objectEnumerator) if (f.role == role) return YES;
+
+// ---- Multi-touch classification ----
+
+- (BOOL)hasActiveRole:(P2TouchRole)role {
+    for (int i = 0; i < _slotCount; i++) if (_slots[i].role == role) return YES;
     return NO;
 }
-// Un toucher secoue le téléphone : pas de tape au dos autour (début et fin).
-static void backtap_touches(NSSet<UITouch *> *touches) {
-    for (UITouch *t in touches) rt_ios_backtap_touch(t.timestamp);
-}
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    (void)event;
-    concealed = NO;   // un toucher ramène la surcouche cachée pour une manette
-    backtap_touches(touches);
-    for (UITouch *t in touches) {
-        P2Finger *f = [P2Finger new];
-        f.start = f.at = [t locationInView:self];
-        // Coin haut gauche : affiche ou masque le compteur d'images, choix gardé
-        // dans les réglages (clé P2ShowFPS de la page Réglages).
-        if (CGRectContainsPoint([self fpsCorner], f.start)) {
-            fpsHidden = !fpsHidden;
-            [NSUserDefaults.standardUserDefaults setBool:!fpsHidden forKey:@"P2ShowFPS"];
-            fps = 0; fpsAt = 0;
-            [self setNeedsRender];
-            continue;
-        }
-        Button *b; [self layout:&b];
-        int button = [self buttonAt:f.start];
-        BOOL left = f.start.x < CGRectGetMidX(self.bounds);
-        if (button >= 0) {
-            f.role = ROLE_BUTTON; f.action = b[button].action;
-            f.toggle = (b[button].flags & RT_TOUCH_TOGGLE) != 0; f.aim = (b[button].flags & RT_TOUCH_AIM) != 0;
-            if (!f.toggle) [self action:f.action down:YES];
-            else if (toggled[f.action]) [self untoggle:f.action];
-            else { toggled[f.action] = YES; [self action:f.action down:YES]; }
-        }
-        else if (left && ![self roleTaken:ROLE_MOVE]) f.role = ROLE_MOVE;
-        else if (!left && ![self roleTaken:ROLE_LOOK]) f.role = ROLE_LOOK;
-        else continue;   // second doigt sur un stick déjà tenu : ignoré
-        [fingers setObject:f forKey:t];
+
+- (CGPoint)clampedMoveCenterForPoint:(CGPoint)p {
+    P2FlatSkinGeometry g = _geom;
+    CGPoint home = g.moveCenter;
+    CGFloat R = g.moveRingR;
+    CGFloat maxDrift = R * H_STICK_DRIFT;
+    CGFloat dx = p.x - home.x, dy = p.y - home.y, d = hypot(dx, dy);
+    if (d > maxDrift && d > 0.001) { dx *= maxDrift / d; dy *= maxDrift / d; }
+    CGPoint c = CGPointMake(home.x + dx, home.y + dy);
+    CGRect lim = CGRectInset(g.controlsRect, R * 0.45, R * 0.45);
+    if (!CGRectIsEmpty(lim)) {
+        c.x = MIN(MAX(c.x, CGRectGetMinX(lim)), CGRectGetMaxX(lim));
+        c.y = MIN(MAX(c.y, CGRectGetMinY(lim)), CGRectGetMaxY(lim));
     }
-    [self updateMove]; [self setNeedsRender];
-}
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    (void)event;
-    BOOL changed = NO;   // la surcouche ne dessine que les sticks d'après la position des doigts
-    for (UITouch *t in touches) {
-        P2Finger *f = [fingers objectForKey:t];
-        CGPoint p = [t locationInView:self];
-        // Stick gauche, ou droit hors mode trackpad : son bouton suit le doigt.
-        // Un doigt en trackpad ou sur un bouton ne change rien à l'écran.
-        if (f && (f.role == ROLE_MOVE || (f.role == ROLE_LOOK && !trackpad))) changed = YES;
-        // Tir de HL2 : le doigt qui tire vise aussi, comme sur le trackpad.
-        if (f && (f.role == ROLE_LOOK ? trackpad : f.role == ROLE_BUTTON && f.aim)) {
-            accel_init();
-            double dx = p.x - f.at.x, dy = p.y - f.at.y, dt = t.timestamp - f.stamp;
-            // dt borné : premier mouvement (stamp nul) ou doigt resté immobile longtemps
-            if (f.stamp > 0 && dt > 1e-4) f.speed += accel.smooth * (fmin(hypot(dx, dy) / fmin(dt, 0.1), 1e4) - f.speed);
-            f.stamp = t.timestamp;
-            float k = kTrackpadLook * look_speed() * trackpad_gain(f.speed);
-            if (accel.log) fprintf(stderr, "[ios] trackpad %.0f pt/s gain %.2f\n", f.speed, k / (kTrackpadLook * look_speed()));
-            [self lookBy:(float)dx * k y:(float)dy * k];
-        }
-        f.at = p;
-    }
-    [self updateMove];
-    if (changed) [self setNeedsRender];
-}
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    (void)event;
-    backtap_touches(touches);
-    for (UITouch *t in touches) {
-        P2Finger *f = [fingers objectForKey:t];
-        if (f.role == ROLE_BUTTON && !f.toggle) [self action:f.action down:NO];
-        // Sprint en bascule : il s'arrête quand le pouce quitte le stick.
-        if (f && f.role == ROLE_MOVE) [self untoggle:RT_TOUCH_SPRINT];
-        [fingers removeObjectForKey:t];
-    }
-    [self updateMove]; [self setNeedsRender];
-}
-- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    cancelling = YES;
-    [self touchesEnded:touches withEvent:event];
-    cancelling = NO;
-}
-- (void)safeAreaInsetsDidChange {
-    [super safeAreaInsetsDidChange];
-    UIEdgeInsets safe = self.safeAreaInsets;   // journal : ce que l'appareil déclare vraiment (Duo)
-    fprintf(stderr, "[ios] zone sûre haut %.0f gauche %.0f bas %.0f droite %.0f, vue %.0fx%.0f points, orientation %ld%s\n",
-            safe.top, safe.left, safe.bottom, safe.right, self.bounds.size.width, self.bounds.size.height,
-            (long)self.window.windowScene.interfaceOrientation, safe.bottom > 0 && rt_ios_is_iphone_duo() ? ", marges minimales" : "");
-    [self invalidateLayout];
+    return c;
 }
 
-// ---- dessin ----
-// Compteur d'images : la mesure de runtime/fps_overlay.c (une image par
-// SDL_GL_SwapWindow ou Present, sur la dernière demi-seconde), relevée deux
-// fois par seconde (redessiner l'incrustation coûte : seulement quand la valeur
-// change). P2_SHOW_FPS=0 (Réglages) le masque.
-- (void)updateFPS:(CFTimeInterval)now {
-    if (fpsHidden || now - fpsAt < .5) return;
-    fpsAt = now;
-    int value = (int)lround(fps_overlay_value());
-    long taps, fixes, reported;
-    rt_ios_backtap_counts(&taps, &fixes, &reported);
-    BOOL lit = now - flagAt < 1;
-    BOOL data = taps != dataTaps || fixes != dataFixes || reported != dataReported || lit != flagLit;
-    dataTaps = taps; dataFixes = fixes; dataReported = reported; flagLit = lit;
-    if (value != fps || data) { fps = value; [self setNeedsRender]; }
-}
-// Police pixel 5×7 du compteur F3 (runtime/fps_overlay.c), kPixel points par
-// pixel de glyphe, dessinée sans lissage.
-static const CGFloat kPixel = 2;   // points par pixel de la police (6 pixels d'écran sur un iPhone ×3)
-static void fill_text(CGContextRef c, const char *text, CGPoint at) {
-    FpsRect rects[FPS_OVERLAY_MAX_RECTS];
-    int n = fps_overlay_text(text, 0, 0, 1, rects, FPS_OVERLAY_MAX_RECTS);
-    for (int i = 0; i < n; ++i)
-        CGContextFillRect(c, CGRectMake(at.x + rects[i].x * kPixel, at.y + rects[i].y * kPixel, rects[i].w * kPixel, rects[i].h * kPixel));
-}
-// En haut à gauche, dans la zone sûre (hors de l'arrondi et de l'encoche) :
-// rendu sur la première ligne, cadence sur la seconde, et sur la troisième le
-// jeu de données des tapes au dos : « DATA tapes/corrections Xsignalées »
-// (tapes : exemples étiquetés tapes ; corrections : erreurs devinées ou
-// signalées ; X : signalées par le bouton ✗, comptées 4,8 s après le candidat).
-- (CGRect)fpsBox:(NSString *)renderer fps:(NSString *)text data:(NSString *)data {
-    CGRect a = self.area;
-    CGFloat margin = 2 * kPixel;
-    NSUInteger chars = MAX(MAX(renderer.length, text.length), data.length);
-    return CGRectMake(round(CGRectGetMinX(a) + 8), round(CGRectGetMinY(a) + 8),
-                      (chars * 6 - 1) * kPixel + 2 * margin, (data.length ? 25 : 16) * kPixel + 2 * margin);
-}
-- (NSString *)dataText {
-    return dataTaps < 0 ? @"" : [NSString stringWithFormat:@"DATA %ld/%ld X%ld", dataTaps, dataFixes, dataReported];
-}
-// Zone qui bascule le compteur : le coin jusqu'au compteur le plus large, et
-// un peu plus (le doigt couvre mal un si petit carré).
-- (CGRect)fpsCorner {
-    CGRect box = [self fpsBox:@"OPENGL" fps:@"000 FPS" data:dataTaps < 0 ? @"" : @"DATA 0000/000 X00"];
-    return CGRectMake(0, 0, CGRectGetMaxX(box) + 20, CGRectGetMaxY(box) + 20);
-}
-// Compteur dans le contexte c, aux coordonnées de la vue (cadre box).
-- (void)drawFPSIn:(CGContextRef)c box:(CGRect)box renderer:(NSString *)renderer fps:(NSString *)text data:(NSString *)data {
-    CGContextSaveGState(c);
-    CGContextSetShouldAntialias(c, NO);
-    CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:0 alpha:.5].CGColor);
-    CGContextFillRect(c, box);
-    // Vert au-dessus de 55 i/s, jaune au-dessus de 30, rouge en dessous.
-    UIColor *ink = fps >= 55 ? [UIColor colorWithRed:.45 green:1 blue:.35 alpha:1]
-                 : fps >= 30 ? [UIColor colorWithRed:1 green:.85 blue:.2 alpha:1]
-                             : [UIColor colorWithRed:1 green:.35 blue:.3 alpha:1];
-    CGPoint at = CGPointMake(box.origin.x + 2 * kPixel, box.origin.y + 2 * kPixel);
-    CGPoint below = CGPointMake(at.x, at.y + 9 * kPixel);
-    CGContextSetFillColorWithColor(c, UIColor.blackColor.CGColor);   // ombre d'un pixel
-    fill_text(c, renderer.UTF8String, CGPointMake(at.x + kPixel / 3, at.y + kPixel / 3));
-    fill_text(c, text.UTF8String, CGPointMake(below.x + kPixel / 3, below.y + kPixel / 3));
-    CGContextSetFillColorWithColor(c, UIColor.whiteColor.CGColor);
-    fill_text(c, renderer.UTF8String, at);
-    CGPoint third = CGPointMake(at.x, below.y + 9 * kPixel);
-    if (data.length) {
-        CGContextSetFillColorWithColor(c, UIColor.blackColor.CGColor);
-        fill_text(c, data.UTF8String, CGPointMake(third.x + kPixel / 3, third.y + kPixel / 3));
-        CGContextSetFillColorWithColor(c, (flagLit ? [UIColor colorWithRed:1 green:.85 blue:.2 alpha:1]   // appui sur ✗ reçu
-                                                   : [UIColor colorWithRed:.55 green:.8 blue:1 alpha:1]).CGColor);
-        fill_text(c, data.UTF8String, third);
+static uint32_t face_mask_for_point(P2FlatSkinGeometry g, CGPoint p) {
+    CGPoint pos[4] = {
+        CGPointMake(g.faceCenter.x, g.faceCenter.y + g.faceGap), // JUMP
+        CGPointMake(g.faceCenter.x + g.faceGap, g.faceCenter.y), // CROUCH
+        CGPointMake(g.faceCenter.x - g.faceGap, g.faceCenter.y), // USE
+        CGPointMake(g.faceCenter.x, g.faceCenter.y - g.faceGap), // ZOOM
+    };
+    uint32_t m = 0;
+    CGFloat hitR = MAX(g.faceR * 1.25, 22.0);
+    for (int i = 0; i < 4; i++) {
+        if (pt_dist(p, pos[i]) <= hitR) m |= (1u << i);
     }
-    CGContextSetFillColorWithColor(c, ink.CGColor);
-    fill_text(c, text.UTF8String, below);
-    CGContextRestoreGState(c);
-}
-// Calques, créés une fois (initWithWindow:) : ordre de l'ancien dessin,
-// compteur, sticks, puis boutons par-dessus.
-static CAShapeLayer *shape_layer(CALayer *parent, UIColor *fill, UIColor *stroke) {
-    CAShapeLayer *l = [CAShapeLayer layer];
-    l.fillColor = fill.CGColor; l.strokeColor = stroke.CGColor; l.lineWidth = 2;
-    l.contentsScale = UIScreen.mainScreen.scale;
-    [parent addSublayer:l];
-    return l;
-}
-// Cercle de ce diamètre centré sur la position du calque.
-static void set_circle(CAShapeLayer *l, CGFloat diameter) {
-    CGPathRef path = CGPathCreateWithEllipseInRect(CGRectMake(-diameter / 2, -diameter / 2, diameter, diameter), NULL);
-    l.path = path;
-    CGPathRelease(path);
-}
-- (void)setupLayers {
-    palette_init();
-    [CATransaction begin]; [CATransaction setDisableActions:YES];
-    fpsLayer = [CALayer layer];
-    fpsLayer.contentsScale = UIScreen.mainScreen.scale; fpsLayer.hidden = YES;
-    [self.layer addSublayer:fpsLayer];
-    for (int i = 0; i < 2; ++i) {
-        stickRing[i] = shape_layer(self.layer, nil, stick_ink);
-        stickKnob[i] = shape_layer(self.layer, stick_ink, nil);
-        set_circle(stickKnob[i], kButtonSize);
-        stickRing[i].hidden = stickKnob[i].hidden = YES;
+    if (m) return m;
+    int best = -1;
+    CGFloat bestD = g.faceR * 1.55;
+    for (int i = 0; i < 4; i++) {
+        CGFloat d = pt_dist(p, pos[i]);
+        if (d < bestD) { bestD = d; best = i; }
     }
-    for (int i = 0; i < MAX_BUTTONS; ++i) {
-        buttonLayer[i] = shape_layer(self.layer, nil, line_ink);
-        buttonLayer[i].hidden = YES;
-        iconLayer[i] = [CALayer layer];
-        iconLayer[i].anchorPoint = CGPointZero; iconLayer[i].hidden = YES;
-        [buttonLayer[i] addSublayer:iconLayer[i]];
-    }
-    [CATransaction commit];
+    return best >= 0 ? (1u << best) : 0u;
 }
-- (void)setNeedsRender { needsRender = YES; }
-- (void)renderIfNeeded {
-    if (!needsRender) return;
-    needsRender = NO;
-    [CATransaction begin]; [CATransaction setDisableActions:YES];
-    [self renderFPS];
-    BOOL shown = !concealed && !menu && !rt_ios_touch_test_active();   // essai : écran dégagé
-    for (int right = 0; right < 2; ++right) {
-        BOOL hidden = !shown || (right && trackpad);
-        stickRing[right].hidden = stickKnob[right].hidden = hidden;
-        if (hidden) continue;
-        CGFloat r = self.stickRadius;
-        CGPoint origin = [self restingStick:right], knob = origin;
-        for (P2Finger *f in fingers.objectEnumerator)
-            if (f.role == (right ? ROLE_LOOK : ROLE_MOVE)) { origin = f.start; knob = f.at; }
-        CGFloat dx = knob.x - origin.x, dy = knob.y - origin.y, dist = hypot(dx, dy);
-        if (dist > r) knob = CGPointMake(origin.x + dx * r / dist, origin.y + dy * r / dist);
-        if (r != ringRadius[right]) { ringRadius[right] = r; set_circle(stickRing[right], 2 * r); }
-        stickRing[right].position = origin; stickKnob[right].position = knob;
-    }
-    Button *b = NULL;
-    int n = shown ? [self layout:&b] : 0;
-    CGFloat scale = UIScreen.mainScreen.scale;
-    for (int i = 0; i < MAX_BUTTONS; ++i) {
-        CAShapeLayer *l = buttonLayer[i];
-        l.hidden = i >= n;
-        if (i >= n) continue;
-        CGFloat s = b[i].size;
-        if (s != buttonSize[i]) { buttonSize[i] = s; set_circle(l, s); }
-        l.position = b[i].at;
-        l.fillColor = (held[b[i].action] ? [b[i].color colorWithAlphaComponent:.9] : b[i].color).CGColor;
-        CALayer *icon = iconLayer[i];
-        icon.hidden = !b[i].symbol;
-        if (!b[i].symbol) continue;
-        if (![b[i].symbol isEqualToString:iconSymbol[i]] || iconSize[i] != s) {
-            UIImage *image = icon_image(b[i].symbol, s * .38);
-            iconSymbol[i] = b[i].symbol; iconSize[i] = s;
-            icon.contents = (__bridge id)image.CGImage; icon.contentsScale = image.scale;
-            icon.bounds = CGRectMake(0, 0, image.size.width, image.size.height);
+
+- (void)assignRoleForSlot:(P2TouchSlot *)slot {
+    P2FlatSkinGeometry g = _geom;
+    CGPoint p = slot->point;
+    slot->buttonIndex = -1;
+
+    CGFloat pad = MAX(8.0 * g.unit, 8.0);
+    CGRect pills[4] = { g.blueRect, g.orangeRect, g.saveRect, g.pauseRect };
+    int ids[4] = { P2_BTN_BLUE, P2_BTN_ORANGE, P2_BTN_SAVE, P2_BTN_PAUSE };
+    for (int i = 0; i < 4; i++) {
+        if (CGRectContainsPoint(CGRectInset(pills[i], -pad, -pad), p)) {
+            slot->role = P2TouchButton;
+            slot->buttonIndex = ids[i];
+            return;
         }
-        // Centrée sur le bouton, coin calé sur un pixel de l'écran (pas de flou).
-        CGSize z = icon.bounds.size;
-        CGPoint corner = CGPointMake(round((b[i].at.x - z.width / 2) * scale) / scale,
-                                     round((b[i].at.y - z.height / 2) * scale) / scale);
-        icon.position = CGPointMake(corner.x - b[i].at.x, corner.y - b[i].at.y);
     }
-    [CATransaction commit];
+
+    CGFloat best = 1.0;
+    P2TouchRole chosen = P2TouchNone;
+
+    CGFloat fNorm = pt_dist(p, g.faceCenter) / (g.faceGap + MAX(g.faceR * 1.55, 22.0));
+    if (fNorm <= best) { best = fNorm; chosen = P2TouchFace; }
+
+    if (![self hasActiveRole:P2TouchMoveStick]) {
+        CGFloat mNorm = pt_dist(p, g.moveCenter) / MAX(g.moveRingR * H_STICK_GRAB, 22.0);
+        if (mNorm < best) { best = mNorm; chosen = P2TouchMoveStick; }
+    }
+
+    // Open right half drives Swipe-to-Look aiming
+    if (chosen == P2TouchNone && ![self hasActiveRole:P2TouchLookSwipe] &&
+        p.x >= CGRectGetMidX(g.controlsRect) && p.y >= CGRectGetMinY(g.controlsRect)) {
+        chosen = P2TouchLookSwipe;
+    }
+    // Open left half drives the dynamic Move stick
+    if (chosen == P2TouchNone && ![self hasActiveRole:P2TouchMoveStick] &&
+        p.x < CGRectGetMidX(g.controlsRect) && p.y >= CGRectGetMinY(g.controlsRect)) {
+        chosen = P2TouchMoveStick;
+    }
+
+    slot->role = chosen;
+    if (chosen == P2TouchMoveStick) slot->origin = [self clampedMoveCenterForPoint:p];
+    else if (chosen == P2TouchLookSwipe) slot->origin = p;
+}
+
+- (void)handleButtonEdge:(int)btn down:(BOOL)down haptics:(BOOL)haptics {
+    switch (btn) {
+        case P2_BTN_BLUE:
+            [self sendMouseButton:SDL_BUTTON_LEFT down:down];
+            if (down && haptics) p2_haptics_fire_blue();
+            break;
+        case P2_BTN_ORANGE:
+            [self sendMouseButton:SDL_BUTTON_RIGHT down:down];
+            if (down && haptics) p2_haptics_fire_orange();
+            break;
+        case P2_BTN_JUMP:
+            [self sendKey:(_menuVisible ? SDL_SCANCODE_RETURN : SDL_SCANCODE_SPACE) down:down];
+            if (down && haptics) p2_haptics_click(0.45f);
+            break;
+        case P2_BTN_USE:
+            [self sendKey:SDL_SCANCODE_E down:down];
+            if (down && haptics) p2_haptics_click(0.48f);
+            break;
+        case P2_BTN_CROUCH:
+            if (_menuVisible) {
+                [self sendKey:SDL_SCANCODE_ESCAPE down:down];
+            } else if (down) {
+                _crouchHeldByButton = YES;
+                _crouchWasLatchedAtDown = _crouchLatched;
+                _crouchDownAt = CACurrentMediaTime();
+                if (!_crouchLatched) [self sendKey:SDL_SCANCODE_LCTRL down:YES];
+            } else {
+                _crouchHeldByButton = NO;
+                CFTimeInterval heldFor = CACurrentMediaTime() - _crouchDownAt;
+                if (heldFor < kCrouchTapMax) {
+                    // Quick tap toggles latched crouch cleanly.
+                    _crouchLatched = !_crouchWasLatchedAtDown;
+                    [self sendKey:SDL_SCANCODE_LCTRL down:_crouchLatched];
+                } else {
+                    // Long hold acts as momentary crouch and releases cleanly.
+                    _crouchLatched = NO;
+                    [self sendKey:SDL_SCANCODE_LCTRL down:NO];
+                }
+            }
+            if (down && haptics) p2_haptics_click(0.42f);
+            break;
+        case P2_BTN_ZOOM:
+            [self sendMouseButton:SDL_BUTTON_MIDDLE down:down];
+            if (down && haptics) p2_haptics_click(0.38f);
+            break;
+        case P2_BTN_SAVE:
+            if (down) {
+                if (haptics) p2_haptics_click(0.45f);
+                p2_savestates_toggle(NO);
+            }
+            break;
+        case P2_BTN_PAUSE:
+            [self sendKey:SDL_SCANCODE_ESCAPE down:down];
+            if (down && haptics) p2_haptics_click(0.45f);
+            break;
+        default: break;
+    }
+}
+
+- (void)applyInputStateWithHaptics:(BOOL)haptics {
+    uint32_t mask = 0;
+    float lx = 0.0f, ly = 0.0f;
+    CGPoint moveOrigin = _geom.moveCenter;
+    CGPoint moveVis = CGPointZero;
+    CGPoint lookOrigin = _geom.lookCenter;
+    CGPoint lookVis = CGPointZero;
+    BOOL moveHeld = NO, lookHeld = NO;
+
+    for (int i = 0; i < _slotCount; i++) {
+        P2TouchSlot *s = &_slots[i];
+        switch (s->role) {
+            case P2TouchButton:
+                if (s->buttonIndex >= 0 && s->buttonIndex < P2_BTN_COUNT) mask |= (1u << s->buttonIndex);
+                break;
+            case P2TouchFace:
+                mask |= face_mask_for_point(_geom, s->point);
+                break;
+            case P2TouchMoveStick:
+                moveHeld = YES;
+                moveOrigin = s->origin;
+                eval_stick(s->origin, _geom.moveRingR, s->point, H_DEAD, H_FULL, &lx, &ly, &moveVis);
+                break;
+            case P2TouchLookSwipe: {
+                lookHeld = YES;
+                lookOrigin = s->origin;
+                float rx = 0, ry = 0;
+                eval_stick(s->origin, _geom.lookRingR, s->point, 0.05, 0.88, &rx, &ry, &lookVis);
+                break;
+            }
+            default: break;
+        }
+    }
+
+    // Check button edges against previous frame
+    uint32_t changed = mask ^ _lastButtonMask;
+    for (int i = 0; i < P2_BTN_COUNT; i++) {
+        if ((changed >> i) & 1u) {
+            [self handleButtonEdge:i down:(((mask >> i) & 1u) != 0) haptics:haptics];
+        }
+    }
+    _lastButtonMask = mask;
+
+    // Move analog vector (invert Y so up = +1)
+    if (_testMove != 0.0) {
+        double angle = rt_ios_touch_test_angle();
+        [self sendWalkX:_testMove * sin(angle) y:_testMove * cos(angle)];
+    } else {
+        [self sendWalkX:lx y:-ly];
+    }
+
+    CGPoint moveShift = CGPointMake(moveOrigin.x - _geom.moveCenter.x, moveOrigin.y - _geom.moveCenter.y);
+    BOOL hidden = self.effectiveControlsHidden || (![self useDeckStyle] && _menuVisible);
+
+    // Never show a floating look joystick/reticle while using Swipe-to-Look (trackball mode);
+    // only display it when the user explicitly selects Virtual Stick in Settings.
+    [_skin updateButtons:mask
+        moveCenterOffset:moveShift
+              moveOffset:moveVis
+                moveHeld:moveHeld
+              lookCenter:lookOrigin
+              lookOffset:lookVis
+                lookHeld:(lookHeld && !_trackpadMode)
+          controlsHidden:hidden
+           crouchLatched:_crouchLatched
+        saveHoldProgress:0.0];
     [CATransaction flush];
 }
-// Bitmap du compteur, refait seulement quand ce qu'il montre change (FpsKey,
-// comparée avant de construire textes et cadre).
-- (void)renderFPS {
-    fpsLayer.hidden = concealed || fps <= 0;   // le compteur reste dans les menus
-    if (fpsLayer.hidden) return;
-    FpsKey key;
-    memset(&key, 0, sizeof(key));   // rembourrage à zéro : comparée par memcmp
-    key.taps = dataTaps; key.fixes = dataFixes; key.reported = dataReported; key.area = self.area;
-    key.fps = fps; key.metal = rt_ios_metal_active != 0; key.lit = flagLit;
-    if (!memcmp(&key, &fpsKey, sizeof(key))) return;
-    fpsKey = key;
-    NSString *text = [NSString stringWithFormat:@"%d FPS", fps];
-    NSString *renderer = key.metal ? @"METAL" : @"OPENGL";   // runtime/ios/metal_ios.m
-    NSString *data = [self dataText];
-    CGRect box = [self fpsBox:renderer fps:text data:data];
-    UIImage *image = render_bitmap(box.size, ^(CGContextRef c) {
-        CGContextTranslateCTM(c, -box.origin.x, -box.origin.y);
-        [self drawFPSIn:c box:box renderer:renderer fps:text data:data];
-    });
-    fpsLayer.contents = (__bridge id)image.CGImage;
-    fpsLayer.frame = box;
+
+// ---- Per-frame tick (60 Hz on NSRunLoopCommonModes) ----
+
+- (int)orientationSign {
+    UIInterfaceOrientation o = self.window.windowScene.interfaceOrientation;
+    return o == UIInterfaceOrientationLandscapeLeft ? 1
+         : o == UIInterfaceOrientationLandscapeRight ? -1
+         : o == UIInterfaceOrientationPortrait ? 2 : 0;
 }
+
+- (void)step {
+    CFTimeInterval now = CACurrentMediaTime();
+    double stepDt = _lastStepAt > 0.0 ? fmin(0.05, fmax(0.001, now - _lastStepAt)) : (1.0 / 60.0);
+    _lastStepAt = now;
+
+    BOOL ui = (rt_ios_game_ui_visible() != 0) || rt_ios_app_state() || _settingsOpen;
+    if (ui != _menuVisible) {
+        _menuVisible = ui;
+        if (ui) [self releaseAll];
+        [self setNeedsLayout];
+    }
+
+    [self syncVirtualPad];
+    if (_vpad && rt_ios_move_response() != _vpadResponse) {
+        _vpadResponse = rt_ios_move_response();
+    }
+
+    // Simulator touch test hooks
+    double tx = 0, ty = 0;
+    switch (rt_ios_touch_test_click(_menuVisible, &tx, &ty)) {
+        case 1: {
+            SDL_Event e = {0}; e.type = SDL_MOUSEMOTION; e.motion.x = (Sint32)tx; e.motion.y = (Sint32)ty;
+            [self pushSDL:&e]; break;
+        }
+        case 2: {
+            SDL_Event e = {0}; e.type = SDL_MOUSEBUTTONDOWN; e.button.button = SDL_BUTTON_LEFT;
+            e.button.state = SDL_PRESSED; e.button.clicks = 1; e.button.x = (Sint32)tx; e.button.y = (Sint32)ty;
+            [self pushSDL:&e]; break;
+        }
+        case 3: {
+            SDL_Event e = {0}; e.type = SDL_MOUSEBUTTONUP; e.button.button = SDL_BUTTON_LEFT;
+            e.button.state = SDL_RELEASED; e.button.clicks = 1; e.button.x = (Sint32)tx; e.button.y = (Sint32)ty;
+            [self pushSDL:&e]; break;
+        }
+        default: break;
+    }
+    double move = 0;
+    if (rt_ios_touch_test_step(_menuVisible, _vpad != NULL || _vpadRefused, &move)) {
+        _testMove = (CGFloat)move;
+        [self applyInputStateWithHaptics:NO];
+    }
+
+    BOOL dockOpen = p2_savestates_is_open();
+    if (dockOpen != _saveDockWasOpen) {
+        _saveDockWasOpen = dockOpen;
+        if (dockOpen) [self releaseAll];
+    }
+
+    // 100 Hz view-aligned CoreMotion gyro aiming
+    BOOL playing = !_menuVisible && !self.effectiveControlsHidden && !dockOpen;
+    if (rt_ios_gyro_available()) {
+        rt_ios_gyro_set_orient([self orientationSign]);
+        rt_ios_gyro_run(sensors_wanted(&_gyroIdleSince, playing, now));
+        double d[2];
+        rt_ios_gyro_take(d);
+        if (playing) [self lookByX:(float)d[0] y:(float)d[1]];
+    }
+
+    // Held transient F6/F9 key release
+    if (_heldKey.active && held_due(&_heldKey, 0.05)) {
+        [self sendKey:(SDL_Scancode)_heldKey.code down:NO];
+        _heldKey.active = 0;
+    }
+
+    // Physical controller shortcut: L2+R2+Options (or L1+R1+Options) toggles the Save States dock.
+    BOOL combo = NO;
+    for (GCController *c in GCController.controllers) {
+        GCExtendedGamepad *gp = c.extendedGamepad;
+        if (!gp) continue;
+        BOOL opt = (gp.buttonOptions && gp.buttonOptions.pressed);
+        BOOL triggers = (gp.leftTrigger.pressed && gp.rightTrigger.pressed) ||
+                        (gp.leftShoulder.pressed && gp.rightShoulder.pressed);
+        if (opt && triggers) { combo = YES; break; }
+    }
+    if (combo && !_padSaveComboHeld && !_settingsOpen) {
+        p2_haptics_click(0.45f);
+        p2_savestates_toggle(YES);
+    }
+    _padSaveComboHeld = combo;
+
+    // Trackball inertia coasting when Swipe-to-Look thumb lifts after a flick
+    if (_trackpadMode && !_menuVisible && _trackballActive && ![self hasActiveRole:P2TouchLookSwipe]) {
+        float speed = hypotf(_trackballVel[0], _trackballVel[1]);
+        if (speed > 18.0f) {
+            [self lookByX:_trackballVel[0] * (float)stepDt y:_trackballVel[1] * (float)stepDt];
+            float decay = expf(-7.2f * (float)stepDt);
+            _trackballVel[0] *= decay;
+            _trackballVel[1] *= decay;
+        } else {
+            _trackballVel[0] = _trackballVel[1] = 0.0f;
+            _trackballActive = NO;
+        }
+    }
+
+    // Virtual stick look mode (when Swipe Look is disabled in Settings)
+    if (!_trackpadMode && !_menuVisible) {
+        for (int i = 0; i < _slotCount; i++) {
+            if (_slots[i].role == P2TouchLookSwipe) {
+                float rx = 0, ry = 0;
+                CGPoint vis = CGPointZero;
+                eval_stick(_slots[i].origin, _geom.lookRingR, _slots[i].point, 0.08, 0.85, &rx, &ry, &vis);
+                float mag = hypotf(rx, ry);
+                if (mag > 0.001f) {
+                    float scale = kStickLookSpeed * _lookSpeed * mag;
+                    [self lookByX:rx * scale y:ry * scale];
+                }
+                break;
+            }
+        }
+    }
+}
+
+- (void)releaseAll {
+    _slotCount = 0;
+    _testMove = 0;
+    _trackballVel[0] = _trackballVel[1] = 0.0f;
+    _trackballActive = NO;
+    _lastLookMoveAt = 0;
+    if (_crouchLatched || _crouchHeldByButton) {
+        _crouchLatched = NO;
+        _crouchHeldByButton = NO;
+        [self sendKey:SDL_SCANCODE_LCTRL down:NO];
+    }
+    if (_heldKey.active) {
+        [self sendKey:(SDL_Scancode)_heldKey.code down:NO];
+        _heldKey.active = 0;
+    }
+    _lookCarry[0] = _lookCarry[1] = 0.0f;
+    [self applyInputStateWithHaptics:NO];
+}
+
+// ---- Multi-touch responder ----
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    if (_hardwareConnected && !_userRevealedOverHardware && _visMode == 0 && ![self useDeckStyle]) {
+        _userRevealedOverHardware = YES;
+        [self setNeedsLayout];
+        return; // First tap reveals controls cleanly without firing a button.
+    }
+    for (UITouch *t in touches) {
+        if (_slotCount >= P2_MAX_TOUCHES) break;
+        CGPoint p = [t locationInView:self];
+        P2TouchSlot *s = &_slots[_slotCount++];
+        memset(s, 0, sizeof(*s));
+        s->touch = t;
+        s->point = p;
+        s->prevPoint = p;
+        s->prevStamp = t.timestamp;
+        [self assignRoleForSlot:s];
+        if (s->role == P2TouchLookSwipe) {
+            // Touching down brakes the virtual trackball cleanly on target.
+            _trackballVel[0] = _trackballVel[1] = 0.0f;
+            _trackballActive = NO;
+            _lastLookMoveAt = 0;
+        }
+    }
+    [self applyInputStateWithHaptics:YES];
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    for (UITouch *t in touches) {
+        for (int i = 0; i < _slotCount; i++) {
+            if (_slots[i].touch == t) {
+                P2TouchSlot *s = &_slots[i];
+                CGPoint p = [t locationInView:self];
+                CGFloat dx = p.x - s->prevPoint.x;
+                CGFloat dy = p.y - s->prevPoint.y;
+                NSTimeInterval dt = t.timestamp - s->prevStamp;
+                s->point = p;
+                if (s->role == P2TouchLookSwipe && _trackpadMode && !_menuVisible) {
+                    double inst = dt > 1e-4 ? hypot(dx, dy) / dt : 0.0;
+                    s->smoothSpeed = s->smoothSpeed > 0.0 ? (s->smoothSpeed * 0.65 + inst * 0.35) : inst;
+                    float g = kTrackpadLookSpeed * _lookSpeed * trackpad_gain(s->smoothSpeed);
+                    float mx = (float)dx * g;
+                    float my = (float)dy * g;
+                    [self lookByX:mx y:my];
+
+                    double velDt = fmin(0.05, fmax(0.004, dt));
+                    float vx = mx / (float)velDt;
+                    float vy = my / (float)velDt;
+                    float mag = hypotf(vx, vy);
+                    const float maxVel = 3800.0f;
+                    if (mag > maxVel) {
+                        vx *= maxVel / mag;
+                        vy *= maxVel / mag;
+                    }
+                    if (_lastLookMoveAt == 0.0 || (t.timestamp - _lastLookMoveAt) > 0.06) {
+                        _trackballVel[0] = vx;
+                        _trackballVel[1] = vy;
+                    } else {
+                        _trackballVel[0] = _trackballVel[0] * 0.45f + vx * 0.55f;
+                        _trackballVel[1] = _trackballVel[1] * 0.45f + vy * 0.55f;
+                    }
+                    _lastLookMoveAt = t.timestamp;
+                }
+                s->prevPoint = p;
+                s->prevStamp = t.timestamp;
+                break;
+            }
+        }
+    }
+    [self applyInputStateWithHaptics:NO];
+}
+
+- (void)finishTouches:(NSSet<UITouch *> *)touches cancelled:(BOOL)cancelled {
+    for (UITouch *t in touches) {
+        for (int i = 0; i < _slotCount; i++) {
+            if (_slots[i].touch == t) {
+                if (_slots[i].role == P2TouchLookSwipe) {
+                    BOOL recentMove = !cancelled && _trackpadMode && !_menuVisible &&
+                                      _lastLookMoveAt > 0.0 && (t.timestamp - _lastLookMoveAt) <= 0.045;
+                    if (recentMove && hypotf(_trackballVel[0], _trackballVel[1]) >= 90.0f) {
+                        _trackballActive = YES;
+                    } else {
+                        _trackballVel[0] = _trackballVel[1] = 0.0f;
+                        _trackballActive = NO;
+                    }
+                }
+                _slots[i] = _slots[--_slotCount];
+                break;
+            }
+        }
+    }
+    [self applyInputStateWithHaptics:NO];
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    [self finishTouches:touches cancelled:NO];
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    [self finishTouches:touches cancelled:YES];
+}
+
+- (void)resetLookCarry {
+    _lookCarry[0] = _lookCarry[1] = 0.0f;
+    _trackballVel[0] = _trackballVel[1] = 0.0f;
+    _trackballActive = NO;
+    _lastLookMoveAt = 0;
+}
+
 @end
 
-static P2TouchControls *controls;
+// ---- C / Obj-C bridges for sdl_ios.m, scene_ios.m, and p2_settings_sheet.m ----
 
-// Appelé à la création de la fenêtre du jeu (sdl_ios.m), sur le thread principal.
-void rt_ios_touch_controls_rehost(void) {
-    if (controls && [NSThread isMainThread]) [controls rehost];
-}
 void rt_ios_touch_controls_attach(SDL_Window *window) {
-    if (controls || !window || !rt_ios_env_flag("P2_TOUCH_CONTROLS", 1)) return;
+    if (g_gamepad) return;
     SDL_SysWMinfo info;
     SDL_VERSION(&info.version);
-    if (!SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_UIKIT) {
-        fprintf(stderr, "[ios] commandes tactiles : fenêtre UIKit introuvable (%s)\n", SDL_GetError());
-        return;
-    }
-    // Sur la fenêtre elle-même : SDL remplace la vue de son contrôleur par la vue
-    // OpenGL à la création du contexte, ce qui retirerait une sous-vue posée là.
-    UIView *host = info.info.uikit.window;
-    if (!host) return;
-    controls = [[P2TouchControls alloc] initWithWindow:window host:host];
-    controls.frame = host.bounds;
-    [host addSubview:controls];
+    if (!SDL_GetWindowWMInfo(window, &info)) return;
+    UIView *sdlHost = info.info.uikit.window.rootViewController.view;
+    UIView *target = p2_scene_overlay_view() ?: sdlHost;
+    if (!target) return;
+    g_gamepad = [[P2ApertureGamepadView alloc] initWithWindow:window host:sdlHost];
+    [g_gamepad rehost];
+    fprintf(stderr, "[ios] Flat Portal 2 gamepad & Duo UI attached\n");
+}
+
+void rt_ios_touch_controls_rehost(void) {
+    [g_gamepad rehost];
+}
+
+void p2_controls_trigger_quicksave(void) {
+    if (!g_gamepad) return;
+    [g_gamepad tapKey:SDL_SCANCODE_F6];
+    p2_haptics_quick_action();
+}
+
+void p2_controls_trigger_quickload(void) {
+    if (!g_gamepad) return;
+    [g_gamepad tapKey:SDL_SCANCODE_F9];
+    p2_haptics_quick_action();
+}
+
+void p2_controls_trigger_pause(void) {
+    if (!g_gamepad) return;
+    [g_gamepad tapKey:SDL_SCANCODE_ESCAPE];
+    p2_haptics_click(0.45f);
+}
+
+BOOL p2_controls_fps_visible(void) {
+    return g_gamepad ? g_gamepad.fpsOverlay.isCounterVisible : YES;
+}
+
+void p2_controls_set_fps_visible(BOOL visible) {
+    [g_gamepad.fpsOverlay setCounterVisible:visible persist:YES];
+}
+
+BOOL p2_controls_trackpad_mode(void) {
+    return g_gamepad ? g_gamepad.trackpadMode : YES;
+}
+
+void p2_controls_set_trackpad_mode(BOOL trackpad) {
+    if (!g_gamepad) return;
+    g_gamepad.trackpadMode = trackpad;
+    [g_gamepad resetLookCarry];
+    [NSUserDefaults.standardUserDefaults setBool:trackpad forKey:kTrackpadKey];
+}
+
+float p2_controls_look_speed(void) {
+    return g_gamepad ? g_gamepad.lookSpeed : 1.0f;
+}
+
+void p2_controls_set_look_speed(float speed) {
+    if (!g_gamepad) return;
+    g_gamepad.lookSpeed = fminf(3.0f, fmaxf(0.4f, speed));
+    [NSUserDefaults.standardUserDefaults setFloat:g_gamepad.lookSpeed forKey:kLookSpeedKey];
+}
+
+NSInteger p2_controls_visibility_mode(void) {
+    return g_gamepad ? g_gamepad.visMode : 0;
+}
+
+void p2_controls_set_visibility_mode(NSInteger mode) {
+    if (!g_gamepad) return;
+    g_gamepad.visMode = MAX(0, MIN(2, mode));
+    [NSUserDefaults.standardUserDefaults setInteger:g_gamepad.visMode forKey:kVisModeKey];
+    [g_gamepad setNeedsLayout];
+}
+
+void p2_controls_set_settings_open(BOOL open) {
+    if (!g_gamepad) return;
+    g_gamepad.settingsOpen = open;
+    [g_gamepad setNeedsLayout];
+}
+
+NSString *p2_controls_status_summary(void) {
+    P2Layout l = p2_scene_current_layout();
+    BOOL metal = atomic_load(&rt_ios_metal_active) != 0;
+    NSInteger hinge = p2_scene_hinge_status();
+    const char *hingeStr = hinge == 1 ? "Closed" : hinge == 2 ? "Partially Open (Tabletop)" : hinge == 3 ? "Fully Open" : "Standard";
+    const char *modeStr = l.onTV ? "External TV (Pad-Only)" : l.separated ? "iPhone Duo DS Split" : l.customPicture ? "Landscape (Custom Viewport)" : "Landscape Fullscreen";
+    return [NSString stringWithFormat:@"Renderer: %s\nLayout: %s\nHinge: %s\nGame Viewport: %.0f×%.0f pt",
+            metal ? "Metal (libd3d9metal)" : "OpenGL ES (gl4es)",
+            modeStr, hingeStr,
+            l.game.size.width, l.game.size.height];
 }
 #endif

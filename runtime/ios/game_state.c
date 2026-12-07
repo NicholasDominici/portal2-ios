@@ -22,9 +22,11 @@
 #include <string.h>
 #include "game_ios.h"
 #include "modules.h"
+#include "p2_savestates.h"
 #include "rt.h"
 
 static uint32_t engine_vgui;      // objet IEngineVGui invité (0 : pas encore)
+static uint32_t engine_client;    // objet IVEngineClient invité (VEngineClient015 ; 0 : pas encore, 1 : absent)
 static int ui_visible = 1;        // menus au démarrage
 static uint64_t next_query, next_lookup;
 
@@ -196,12 +198,71 @@ static void autoexec(CPU *c) {
     if (!next) done = 1;
 }
 
+static void ensure_engine_client(CPU *c) {
+    if (engine_client) return;
+    const GuestModule *engine = rt_find_module("engine.so");
+    uint32_t create = engine ? rt_module_symbol(engine, "CreateInterface") : 0;
+    if (!create) return;
+    uint32_t name = guest_text("VEngineClient015");
+    if (!name) return;
+    uint32_t args[2] = {name, 0};
+    engine_client = rt_invoke(c, create, args, 2);
+    rt_free(name);
+    if (engine_client) {
+        fprintf(stderr, "[ios] IVEngineClient (VEngineClient015) à %#x\n", engine_client);
+    } else {
+        engine_client = 1; // absent (ex. HL2 / Portal 1)
+    }
+}
+
+static void dispatch_savestate_commands(CPU *c) {
+    char cmd[256];
+    while (p2_ss_poll_pending_command(cmd, (int)sizeof(cmd))) {
+        ensure_engine_client(c);
+        if (engine_client > 1 && plausible(R32(engine_client))) {
+            // VEngineClient015 slot 108 = ClientCmd_Unrestricted(const char *)
+            // Queues safely into Cbuf_AddText so Source runs save/load at frame boundary.
+            uint32_t text = guest_text(cmd);
+            if (text) {
+                uint32_t method = R32(R32(engine_client) + 108 * 4);
+                uint32_t args[2] = {engine_client, text};
+                fprintf(stderr, "[ios] ClientCmd_Unrestricted: %s\n", cmd);
+                rt_invoke(c, method, args, 2);
+                rt_free(text);
+            }
+        } else {
+            run_console_command(c, cmd);
+        }
+    }
+}
+
+static void update_savestate_engine_state(CPU *c) {
+    ensure_engine_client(c);
+    if (engine_client > 1 && plausible(R32(engine_client))) {
+        // VEngineClient015 slot 26 = IsInGame(), slot 53 = GetLevelNameShort()
+        uint32_t m_in_game = R32(R32(engine_client) + 26 * 4);
+        int in_game = (rt_invoke(c, m_in_game, &engine_client, 1) & 0xff) != 0;
+        const char *lvl = "";
+        if (in_game) {
+            uint32_t m_level = R32(R32(engine_client) + 53 * 4);
+            uint32_t ptr = rt_invoke(c, m_level, &engine_client, 1);
+            if (plausible(ptr)) lvl = GPTR(ptr);
+        }
+        p2_ss_set_engine_state(in_game, lvl);
+    } else {
+        p2_ss_set_engine_state(!ui_visible, "");
+    }
+}
+
 void rt_ios_game_state_poll(void) {
+    CPU *c = rt_foreign_thread_attach();   // thread invité courant : son CPU
+    if (!c) return;
+    // Dispatch queued Save State commands immediately on the next polled frame.
+    dispatch_savestate_commands(c);
+
     uint64_t now = SDL_GetTicks64();
     if (now < next_query) return;
     next_query = now + 100;
-    CPU *c = rt_foreign_thread_attach();   // thread invité courant : son CPU
-    if (!c) return;
     if (!engine_vgui) {
         if (now < next_lookup) return;
         next_lookup = now + 1000;   // engine.so pas encore initialisé : réessayer
@@ -223,6 +284,7 @@ void rt_ios_game_state_poll(void) {
     // déplacement de souris le ramène en mode souris (runtime/sdl_input.c).
     if (visible && !ui_visible) rt_input_nudge_mouse();
     ui_visible = visible;
+    update_savestate_engine_state(c);
     if (linear_wanted || saved_response[0]) update_move_response(c);
     autoexec(c);
 }

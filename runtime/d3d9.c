@@ -1218,6 +1218,7 @@ static int d3d9_call(CPU *c, const char *name, void *data) {
 // une variante datée, choisie à la résolution de la route, qui ne coûte donc
 // rien quand le journal est éteint. Les autres méthodes ne voient ni l'une ni l'autre.
 void (*volatile rt_d3d9_on_present)(void);
+void (*volatile rt_d3d9_before_present)(void *device);
 
 // Compteur F3 (fps_overlay.c) sur le chemin Direct3D 9 : ses rectangles sont
 // remplis par un seul Clear dans le tampon arrière, juste avant Present. Cible
@@ -1402,6 +1403,8 @@ static int d3d9_present_call(CPU *c, const char *name, void *data) {
     if (m->name[9] == 'D') {   // IDirect3DDevice9::Present (pas la chaîne d'échange)
         void *device = self_of(c, m);
         rt_native_plugins_present(device);   // greffons natifs (native_plugin.c), verrou invité tenu
+        void (*before)(void *) = rt_d3d9_before_present;
+        if (before) D3D9_HOST_VOID(before(device));
         if (fps_overlay_tick()) D3D9_HOST_VOID(draw_overlay(device));   // compté sous le verrou invité, dessiné sans
     }
     uint64_t ticket = ++presents_started;

@@ -16,6 +16,7 @@
 #include "env_ios.h"
 #include "gl4esinit.h"
 #include "lifecycle_ios.h"
+#include "p2_savestates.h"
 #include "power_ios.h"
 
 void gl4es_pre_swap(void);
@@ -24,19 +25,30 @@ void gl4es_post_swap(void);
 static void *gles;
 static GLuint system_framebuffer;   // FBO de la vue SDL : le « 0 » d'iOS
 static GLuint system_colorbuffer;   // son renderbuffer couleur, présenté par SDL
+static GLuint proxy_framebuffer;    // offscreen render-size FBO used when view resizes mid-game (fold/split/viewport)
+static GLuint proxy_colorbuffer;
+static GLuint proxy_depthstencil;
+static int proxy_active;
 static int drawable_width, drawable_height;
 static void (*real_bind_framebuffer)(GLenum, GLuint);
 static void (*real_get_integerv)(GLenum, GLint *);
+
+static GLuint default_fbo(void) {
+    return (proxy_active && proxy_framebuffer) ? proxy_framebuffer : system_framebuffer;
+}
 
 // Sur iOS il n'y a pas de framebuffer par défaut : SDL dessine dans son FBO.
 // togl lie 0 pour le tampon arrière ; gl4es transmet tel quel, d'où cette
 // traduction au niveau des fonctions ES qu'il appelle.
 static void bind_framebuffer(GLenum target, GLuint framebuffer) {
-    real_bind_framebuffer(target, framebuffer ? framebuffer : system_framebuffer);
+    real_bind_framebuffer(target, framebuffer ? framebuffer : default_fbo());
 }
 static void get_integerv(GLenum name, GLint *values) {
     real_get_integerv(name, values);
-    if (name == GL_FRAMEBUFFER_BINDING && (GLuint)values[0] == system_framebuffer) values[0] = 0;
+    if ((name == GL_FRAMEBUFFER_BINDING || name == GL_READ_FRAMEBUFFER_BINDING || name == GL_DRAW_FRAMEBUFFER_BINDING) &&
+        ((GLuint)values[0] == system_framebuffer || (proxy_framebuffer && (GLuint)values[0] == proxy_framebuffer))) {
+        values[0] = 0;
+    }
 }
 // gl4es détecte les capacités par la liste d'extensions, à la manière d'ES 2.
 // Dans un contexte ES 3, celles devenues standard n'y figurent plus : il les
@@ -812,6 +824,7 @@ void rt_ios_request_frame_rate(void) {
 }
 
 float rt_ios_render_scale(void);                     // sdl_ios.m
+void rt_ios_render_size(int *w, int *h);             // sdl_ios.m
 void rt_ios_view_set_scale(void *uiview, float wanted);  // sdl_ios.m
 SDL_GLContext rt_ios_gl_create_context(SDL_Window *window) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
@@ -832,6 +845,12 @@ SDL_GLContext rt_ios_gl_create_context(SDL_Window *window) {
         if (wanted > 1) rt_ios_view_set_scale((__bridge void *)view, wanted);
     }
     SDL_GL_GetDrawableSize(window, &drawable_width, &drawable_height);
+    int rw = 0, rh = 0;
+    rt_ios_render_size(&rw, &rh);
+    if (rw > 0 && rh > 0) {
+        drawable_width = rw;
+        drawable_height = rh;
+    }
     rt_ios_request_frame_rate();
     pthread_once(&once, start_gl4es);
     fprintf(stderr, "[gl-ios] contexte ES 3, FBO système %u, %dx%d\n", system_framebuffer,
@@ -846,7 +865,7 @@ static void probe_frame(void) {
     if (!RT_IOS_DEBUG_BUILD || !RT_IOS_ENV_FLAG("P2_IOS_PROBE_FRAMES", 0) || ++frame % 120) return;
     void (*read)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *) = dlsym(gles, "glReadPixels");
     GLint bound = 0; real_get_integerv(GL_FRAMEBUFFER_BINDING, &bound);
-    real_bind_framebuffer(GL_FRAMEBUFFER, system_framebuffer);
+    real_bind_framebuffer(GL_FRAMEBUFFER, default_fbo());
     unsigned char p[5][4] = {{0}};
     int xs[5] = {drawable_width / 2, drawable_width / 4, 3 * drawable_width / 4, drawable_width / 2, drawable_width / 2};
     int ys[5] = {drawable_height / 2, drawable_height / 2, drawable_height / 2, drawable_height / 4, 3 * drawable_height / 4};
@@ -855,6 +874,136 @@ static void probe_frame(void) {
     fprintf(stderr, "[gl-ios] image %d, FBO lié %d : pixels %02x%02x%02x %02x%02x%02x %02x%02x%02x %02x%02x%02x %02x%02x%02x\n",
             frame, bound, p[0][0], p[0][1], p[0][2], p[1][0], p[1][1], p[1][2], p[2][0], p[2][1], p[2][2],
             p[3][0], p[3][1], p[3][2], p[4][0], p[4][1], p[4][2]);
+}
+
+// Mid-game resize support for OpenGL ES (Simulator / GL mode): when the view size changes
+// after launch (e.g., unfolding iPhone Duo, entering Portrait DS split, or Custom Landscape Viewport),
+// Source Engine keeps rendering at (drawable_width x drawable_height). Redirect FBO 0 into an
+// offscreen render-size proxy FBO and linearly blit to system_framebuffer at swap time.
+static void ensure_proxy_fbo(void) {
+    if (proxy_framebuffer || drawable_width <= 0 || drawable_height <= 0) return;
+    static void (*gen_fb)(GLsizei, GLuint *);
+    static void (*gen_rb)(GLsizei, GLuint *);
+    static void (*bind_rb)(GLenum, GLuint);
+    static void (*rb_storage)(GLenum, GLenum, GLsizei, GLsizei);
+    static void (*fb_rb)(GLenum, GLenum, GLenum, GLuint);
+    static GLenum (*check_fb)(GLenum);
+    static void (*del_fb)(GLsizei, const GLuint *);
+    static void (*del_rb)(GLsizei, const GLuint *);
+    if (!gen_fb) {
+        gen_fb     = dlsym(gles, "glGenFramebuffers");
+        gen_rb     = dlsym(gles, "glGenRenderbuffers");
+        bind_rb    = dlsym(gles, "glBindRenderbuffer");
+        rb_storage = dlsym(gles, "glRenderbufferStorage");
+        fb_rb      = dlsym(gles, "glFramebufferRenderbuffer");
+        check_fb   = dlsym(gles, "glCheckFramebufferStatus");
+        del_fb     = dlsym(gles, "glDeleteFramebuffers");
+        del_rb     = dlsym(gles, "glDeleteRenderbuffers");
+    }
+    if (!gen_fb || !gen_rb || !bind_rb || !rb_storage || !fb_rb || !check_fb) return;
+
+    GLint prev_read = 0, prev_draw = 0, prev_rb = 0;
+    real_get_integerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
+    real_get_integerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
+    real_get_integerv(GL_RENDERBUFFER_BINDING, &prev_rb);
+
+    gen_fb(1, &proxy_framebuffer);
+    gen_rb(1, &proxy_colorbuffer);
+    gen_rb(1, &proxy_depthstencil);
+
+    real_bind_framebuffer(GL_FRAMEBUFFER, proxy_framebuffer);
+    bind_rb(GL_RENDERBUFFER, proxy_colorbuffer);
+    rb_storage(GL_RENDERBUFFER, GL_RGBA8, drawable_width, drawable_height);
+    fb_rb(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, proxy_colorbuffer);
+
+    bind_rb(GL_RENDERBUFFER, proxy_depthstencil);
+    rb_storage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, drawable_width, drawable_height);
+    fb_rb(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, proxy_depthstencil);
+
+    GLenum status = check_fb(GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        fprintf(stderr, "[gl-ios] proxy FBO incomplete (%#x) for %dx%d\n", status, drawable_width, drawable_height);
+        del_fb(1, &proxy_framebuffer);
+        del_rb(1, &proxy_colorbuffer);
+        del_rb(1, &proxy_depthstencil);
+        proxy_framebuffer = proxy_colorbuffer = proxy_depthstencil = 0;
+    }
+
+    real_bind_framebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read);
+    real_bind_framebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prev_draw);
+    bind_rb(GL_RENDERBUFFER, (GLuint)prev_rb);
+}
+
+static void present_with_resize_blit(void) {
+    static void (*get_rb_iv)(GLenum, GLenum, GLint *);
+    static void (*blit_fb)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
+    static GLboolean (*is_enabled)(GLenum);
+    static void (*disable_cap)(GLenum);
+    static void (*enable_cap)(GLenum);
+    static void (*bind_rb)(GLenum, GLuint);
+    if (!get_rb_iv) {
+        get_rb_iv   = dlsym(gles, "glGetRenderbufferParameteriv");
+        blit_fb     = dlsym(gles, "glBlitFramebuffer");
+        is_enabled  = dlsym(gles, "glIsEnabled");
+        disable_cap = dlsym(gles, "glDisable");
+        enable_cap  = dlsym(gles, "glEnable");
+        bind_rb     = dlsym(gles, "glBindRenderbuffer");
+    }
+    if (!get_rb_iv || !blit_fb || !drawable_width || !drawable_height) return;
+
+    // system_colorbuffer is already bound to GL_RENDERBUFFER by caller.
+    GLint cur_w = 0, cur_h = 0;
+    get_rb_iv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, &cur_w);
+    get_rb_iv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT, &cur_h);
+    if (cur_w <= 0 || cur_h <= 0) return;
+
+    int need_proxy = (cur_w != drawable_width || cur_h != drawable_height);
+    if (!need_proxy && !proxy_active) return;
+
+    GLint read_fbo = 0, draw_fbo = 0;
+    real_get_integerv(GL_READ_FRAMEBUFFER_BINDING, &read_fbo);
+    real_get_integerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_fbo);
+    GLboolean scissor = is_enabled ? is_enabled(GL_SCISSOR_TEST) : GL_FALSE;
+    if (scissor && disable_cap) disable_cap(GL_SCISSOR_TEST);
+
+    if (need_proxy) {
+        if (!proxy_framebuffer) ensure_proxy_fbo();
+        if (proxy_framebuffer) {
+            if (proxy_active) {
+                real_bind_framebuffer(GL_READ_FRAMEBUFFER, proxy_framebuffer);
+                real_bind_framebuffer(GL_DRAW_FRAMEBUFFER, system_framebuffer);
+                blit_fb(0, 0, drawable_width, drawable_height, 0, 0, cur_w, cur_h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+            } else {
+                // Transition frame (just rendered into system_framebuffer): scale cleanly if it fits.
+                if (cur_w >= drawable_width && cur_h >= drawable_height) {
+                    real_bind_framebuffer(GL_READ_FRAMEBUFFER, system_framebuffer);
+                    real_bind_framebuffer(GL_DRAW_FRAMEBUFFER, proxy_framebuffer);
+                    blit_fb(0, 0, drawable_width, drawable_height, 0, 0, drawable_width, drawable_height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                    real_bind_framebuffer(GL_READ_FRAMEBUFFER, proxy_framebuffer);
+                    real_bind_framebuffer(GL_DRAW_FRAMEBUFFER, system_framebuffer);
+                    blit_fb(0, 0, drawable_width, drawable_height, 0, 0, cur_w, cur_h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+                }
+                proxy_active = 1;
+                if ((GLuint)read_fbo == system_framebuffer) read_fbo = (GLint)proxy_framebuffer;
+                if ((GLuint)draw_fbo == system_framebuffer) draw_fbo = (GLint)proxy_framebuffer;
+                fprintf(stderr, "[gl-ios] resize proxy active: render %dx%d -> view %dx%d\n",
+                        drawable_width, drawable_height, cur_w, cur_h);
+            }
+        }
+    } else if (proxy_active) {
+        real_bind_framebuffer(GL_READ_FRAMEBUFFER, proxy_framebuffer);
+        real_bind_framebuffer(GL_DRAW_FRAMEBUFFER, system_framebuffer);
+        blit_fb(0, 0, drawable_width, drawable_height, 0, 0, cur_w, cur_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        proxy_active = 0;
+        if ((GLuint)read_fbo == proxy_framebuffer) read_fbo = (GLint)system_framebuffer;
+        if ((GLuint)draw_fbo == proxy_framebuffer) draw_fbo = (GLint)system_framebuffer;
+        fprintf(stderr, "[gl-ios] resize proxy inactive: view matched %dx%d\n", cur_w, cur_h);
+    }
+
+    real_bind_framebuffer(GL_READ_FRAMEBUFFER, (GLuint)read_fbo);
+    real_bind_framebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)draw_fbo);
+    if (scissor && enable_cap) enable_cap(GL_SCISSOR_TEST);
+    if (bind_rb) bind_rb(GL_RENDERBUFFER, system_colorbuffer);
 }
 
 // Avant l'arrière-plan (lifecycle_ios.m) : le travail GPU déjà soumis par le
@@ -883,6 +1032,30 @@ static void limit_frame_rate(void) {
     next = next > 0 && now - next < period ? next + period : now + period;   // en retard d'une image : on repart
 }
 
+static void capture_gl_frame_if_wanted(void) {
+    if (!p2_ss_capture_wanted() || !gles || drawable_width <= 0 || drawable_height <= 0) return;
+    static void (*read_pixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
+    static void (*pixel_storei)(GLenum, GLint);
+    if (!read_pixels) {
+        read_pixels = dlsym(gles, "glReadPixels");
+        pixel_storei = dlsym(gles, "glPixelStorei");
+    }
+    if (!read_pixels) return;
+    size_t bytes = (size_t)drawable_width * (size_t)drawable_height * 4u;
+    uint8_t *buf = (uint8_t *)malloc(bytes);
+    if (!buf) return;
+    GLint prev_read = 0, prev_pack = 4;
+    real_get_integerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
+    real_get_integerv(GL_PACK_ALIGNMENT, &prev_pack);
+    real_bind_framebuffer(GL_READ_FRAMEBUFFER, default_fbo());
+    if (pixel_storei) pixel_storei(GL_PACK_ALIGNMENT, 1);
+    read_pixels(0, 0, drawable_width, drawable_height, GL_RGBA, GL_UNSIGNED_BYTE, buf);
+    if (pixel_storei) pixel_storei(GL_PACK_ALIGNMENT, prev_pack);
+    real_bind_framebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read);
+    p2_ss_capture_submit_rgba(buf, drawable_width, drawable_height, drawable_width * 4, 1, 0);
+    free(buf);
+}
+
 void rt_ios_draws_frame_end(void);
 _Atomic unsigned long rt_ios_frames;   // images présentées (thread du jeu ; lues par touch_controls.m, thread principal)
 void rt_ios_gl_swap_window(SDL_Window *window) {
@@ -893,6 +1066,7 @@ void rt_ios_gl_swap_window(SDL_Window *window) {
     rt_ios_draws_frame_end();
     gl4es_pre_swap();
     probe_frame();
+    capture_gl_frame_if_wanted();
     // SDL présente le renderbuffer lié à GL_RENDERBUFFER en supposant que c'est
     // le sien ; le jeu y laisse souvent un renderbuffer de profondeur (image noire).
     static void (*bind_rb)(GLenum, GLuint);
@@ -911,6 +1085,7 @@ void rt_ios_gl_swap_window(SDL_Window *window) {
     }
     limit_frame_rate();
     bind_rb(GL_RENDERBUFFER, system_colorbuffer);
+    present_with_resize_blit();
     SDL_GL_SwapWindow(window);
     bind_rb(GL_RENDERBUFFER, (GLuint)renderbuffer);
     gl4es_post_swap();
