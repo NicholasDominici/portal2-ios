@@ -678,6 +678,18 @@ static int ensure_dir(const char *path) {
     return mkdir(path, 0755);
 }
 
+// Exact Portal 2 depot 661 manifest 8940703274703023246 module sizes matching
+// the statically lifted ARM64 binary (config/game-roots.json).
+static const off_t kPortal2ExpectedEngineSize = 10355224;
+static const off_t kPortal2ExpectedClientSize = 26277100;
+
+static int portal2_elf_sizes_match(const char *engine_path, const char *client_path) {
+    struct stat est, cst;
+    if (stat(engine_path, &est) != 0 || !S_ISREG(est.st_mode)) return 0;
+    if (stat(client_path, &cst) != 0 || !S_ISREG(cst.st_mode)) return 0;
+    return est.st_size == kPortal2ExpectedEngineSize && cst.st_size == kPortal2ExpectedClientSize;
+}
+
 int p2_elfprep_is_ready(const char *game_name, const char *out_dir) {
     if (!out_dir || !*out_dir) return 0;
     const GameSpec *spec = spec_for_game(game_name);
@@ -687,6 +699,12 @@ int p2_elfprep_is_ready(const char *game_name, const char *out_dir) {
         struct stat st;
         snprintf(path, sizeof(path), "%s/%s", out_dir, required[i]);
         if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 4096) return 0;
+    }
+    if (!strcmp(spec->game_name, "portal2")) {
+        char ep[PATH_MAX], cp[PATH_MAX];
+        snprintf(ep, sizeof(ep), "%s/engine.so", out_dir);
+        snprintf(cp, sizeof(cp), "%s/client.so", out_dir);
+        if (!portal2_elf_sizes_match(ep, cp)) return 0;
     }
     return 1;
 }
@@ -703,6 +721,17 @@ int p2_elfprep_prepare(const char *game_name,
         return -1;
     }
     const GameSpec *spec = spec_for_game(game_name);
+    if (!strcmp(spec->game_name, "portal2")) {
+        char ep[PATH_MAX], cp[PATH_MAX];
+        snprintf(ep, sizeof(ep), "%s/bin/linux32/engine.so", linux_root);
+        snprintf(cp, sizeof(cp), "%s/portal2/bin/linux32/client.so", linux_root);
+        if (!portal2_elf_sizes_match(ep, cp)) {
+            set_err(errbuf, errsz,
+                    "Linux build (depot 661) version mismatch. Sign in with Steam to fetch the matching build, or run: download_depot 620 661 8940703274703023246",
+                    NULL);
+            return -1;
+        }
+    }
 
     // 1. Discover *.so in lib_dirs (deduplicating by basename, last wins like Python dict)
     FoundLib *found = NULL;

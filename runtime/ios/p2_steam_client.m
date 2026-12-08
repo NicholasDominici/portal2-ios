@@ -56,6 +56,10 @@ static NSData *_Nullable gunzip_nsdata(NSData *src) {
 static NSString *const kP2SteamErrorDomain = @"P2SteamClient";
 static const uint32_t kPortal2AppID = 620u;
 static const uint32_t kPortal2LinuxDepotID = 661u;
+// Exact depot 661 manifest matching config/game-roots.json and the statically lifted ARM64 binary
+// (see README.upstream.md). Steam CDN permanently serves historical manifest GIDs so future Valve
+// patches to depot 661 cannot shift .data offsets and break already-compiled IPAs.
+static const uint64_t kPortal2LinuxManifestGID = 8940703274703023246ULL;
 
 @implementation P2SteamAuthChallenge
 @end
@@ -1024,8 +1028,13 @@ static void cm_multi_cb(void *ctx, const uint8_t *pkt_bytes, size_t pkt_len) {
         // Verify both Linux depot (661) and at least one game data depot were found
         BOOL hasLinux = NO, hasGame = NO;
         for (size_t i = 0; i < depotCount; ++i) {
-            if (depots[i].depot_id == kPortal2LinuxDepotID) { depots[i].is_linux = 1; hasLinux = YES; }
-            else if (!depots[i].is_linux) hasGame = YES;
+            if (depots[i].depot_id == kPortal2LinuxDepotID) {
+                depots[i].is_linux = 1;
+                depots[i].manifest_gid = kPortal2LinuxManifestGID;
+                hasLinux = YES;
+            } else if (!depots[i].is_linux) {
+                hasGame = YES;
+            }
         }
         if (!hasLinux || !hasGame) {
             dispatch_async(dispatch_get_main_queue(), ^{

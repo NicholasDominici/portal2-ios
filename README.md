@@ -60,9 +60,9 @@ Already have Portal 2 on a PC, Mac, Linux machine, or Steam Deck? Grab the game 
 1. **Get the Steam Linux build (`depot 661`)** (~90 MB):
    - **On Windows or macOS:** Open **`steam://open/console`** in your browser (or launch Steam with `-console`), then run:
      ```text
-     download_depot 620 661
+     download_depot 620 661 8940703274703023246
      ```
-     Wait for **“Depot download complete”** — Steam prints the exact `depot_661` folder path (containing `portal2_linux`, `bin/linux32/`, and `portal2/bin/linux32/`).
+     Wait for **“Depot download complete”** — Steam prints the exact `depot_661` folder path (containing `portal2_linux`, `bin/linux32/`, and `portal2/bin/linux32/`). *(The manifest ID pins the exact Linux build matching the statically recompiled binary, even after future Steam updates.)*
      *(If Portal 2 isn't already installed on that machine, also run `download_depot 620 621` for the game data.)*
    - **On Linux or Steam Deck:** Your existing `steamapps/common/Portal 2/` folder already contains **both** the game files (`portal2/`, `portal2_dlc1/`, `portal2_dlc2/`, `platform/`) **and** the Linux build (`portal2_linux`, `bin/linux32/`, `portal2/bin/linux32/`) in one folder!
 2. **Transfer to your iPhone/iPad:** Copy the folder(s) via iCloud Drive, AirDrop, a USB drive, or **Finder → your iPhone/iPad → Files**.

@@ -52,8 +52,16 @@ static BOOL has_portal2_game_files(NSString *dir) {
 }
 
 static BOOL has_portal2_linux_files(NSString *dir) {
-    return file_exists([dir stringByAppendingPathComponent:@"portal2_linux"]) &&
-           file_exists([dir stringByAppendingPathComponent:@"bin/linux32/libtier0.so"]);
+    if (!file_exists([dir stringByAppendingPathComponent:@"portal2_linux"]) ||
+        !file_exists([dir stringByAppendingPathComponent:@"bin/linux32/libtier0.so"])) {
+        return NO;
+    }
+    struct stat est, cst;
+    NSString *ep = [dir stringByAppendingPathComponent:@"bin/linux32/engine.so"];
+    NSString *cp = [dir stringByAppendingPathComponent:@"portal2/bin/linux32/client.so"];
+    if (stat(ep.fileSystemRepresentation, &est) != 0 || est.st_size != 10355224) return NO;
+    if (stat(cp.fileSystemRepresentation, &cst) != 0 || cst.st_size != 26277100) return NO;
+    return YES;
 }
 
 static void exclude_dir_from_backup(NSString *path) {
@@ -1021,7 +1029,7 @@ static UIButton *make_glass_button(NSString *title,
     cmdRow.layer.cornerCurve = kCACornerCurveContinuous;
     UILabel *cmdLbl = [UILabel new];
     cmdLbl.translatesAutoresizingMaskIntoConstraints = NO;
-    cmdLbl.text = @"download_depot 620 661";
+    cmdLbl.text = @"download_depot 620 661 8940703274703023246";
     cmdLbl.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightMedium];
     cmdLbl.adjustsFontSizeToFitWidth = YES;
     cmdLbl.minimumScaleFactor = 0.8;
@@ -1186,7 +1194,7 @@ static UIButton *make_glass_button(NSString *title,
 }
 
 - (void)copyDepotCommandTapped {
-    UIPasteboard.generalPasteboard.string = @"download_depot 620 661";
+    UIPasteboard.generalPasteboard.string = @"download_depot 620 661 8940703274703023246";
     [self.cmdCopyBtn setTitle:@"Copied" forState:UIControlStateNormal];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self.cmdCopyBtn setTitle:@"Copy" forState:UIControlStateNormal];

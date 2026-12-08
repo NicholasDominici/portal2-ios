@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/sysctl.h>
 #include "env_ios.h"
+#include "p2_elfprep.h"
 #include "scene_ios.h"
 #import "p2_layout.h"
 #import "p2_savestates_view.h"
@@ -445,12 +446,10 @@ static BOOL setup_required_at_launch(void) {
     if (!home || !*home) return NO;
     NSString *docs = [[NSString stringWithUTF8String:home] stringByAppendingPathComponent:@"Documents"];
     NSFileManager *fm = NSFileManager.defaultManager;
-    BOOL isDir1 = NO, isDir2 = NO;
     BOOL hasGame = [fm fileExistsAtPath:[docs stringByAppendingPathComponent:@"game/portal2/pak01_dir.vpk"]];
-    BOOL hasLinux = [fm fileExistsAtPath:[docs stringByAppendingPathComponent:@"linux/portal2_linux"]] ||
-                    ([fm fileExistsAtPath:[docs stringByAppendingPathComponent:@"linux/bin/linux32"] isDirectory:&isDir1] && isDir1) ||
-                    ([fm fileExistsAtPath:[docs stringByAppendingPathComponent:@"prep"] isDirectory:&isDir2] && isDir2);
-    return !(hasGame && hasLinux);
+    NSString *prep = [docs stringByAppendingPathComponent:@"prep"];
+    BOOL hasPrep = p2_elfprep_is_ready("portal2", prep.fileSystemRepresentation) != 0;
+    return !(hasGame && hasPrep);
 }
 
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
