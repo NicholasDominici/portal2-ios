@@ -72,7 +72,7 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<true/>
+			<false/>
 			<key>Key</key>
 			<string>P2ShowFPS</string>
 			<key>Title</key>
@@ -162,7 +162,7 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<false/>
+			<true/>
 			<key>Key</key>
 			<string>P2TouchTrackpad</string>
 			<key>Title</key>

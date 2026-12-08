@@ -31,6 +31,8 @@ extern _Atomic unsigned long rt_ios_frames;  // gl_ios.m / metal_ios.m
 extern _Atomic int rt_ios_metal_active;      // metal_ios.m
 void rt_ios_move_response_linear(int on);    // game_state.c
 int rt_ios_move_response(void);              // game_state.c
+void rt_ios_set_game_instructor(int on);     // game_state.c
+int rt_ios_game_instructor(void);            // game_state.c
 
 // ---- Unified iPhone Duo ergonomic geometry constants ----
 
@@ -60,6 +62,7 @@ static NSString *const kTrackpadKey     = @"P2TouchTrackpad";
 static NSString *const kLookSpeedKey    = @"P2TouchLook";
 static NSString *const kGearPositionKey = @"P2GearPosition";
 static NSString *const kVisModeKey      = @"P2TouchVisMode";
+static NSString *const kInstructorKey   = @"P2GameInstructor";
 
 // ---- SDL Virtual Left-Stick Pad (analog walk with linear response) ----
 
@@ -315,8 +318,14 @@ static P2ApertureGamepadView *g_gamepad;
     [_menuButton addGestureRecognizer:pan];
     [self addSubview:_menuButton];
 
-    // 3. Independent FPS + renderer HUD pill
-    BOOL initFPS = rt_ios_env_flag("P2_SHOW_FPS", 1) != 0;
+    // Sync Game Instructor preference (default OFF on iOS touch controls).
+    BOOL initInstructor = getenv("P2_GAME_INSTRUCTOR")
+        ? (rt_ios_env_flag("P2_GAME_INSTRUCTOR", 0) != 0)
+        : ([ud objectForKey:kInstructorKey] ? [ud boolForKey:kInstructorKey] : NO);
+    rt_ios_set_game_instructor(initInstructor ? 1 : 0);
+
+    // 3. Independent FPS + renderer HUD pill (off by default on clean installs)
+    BOOL initFPS = rt_ios_env_flag("P2_SHOW_FPS", 0) != 0;
     _fpsOverlay = [[P2FPSOverlay alloc] initWithFrameCounter:^uint64_t {
         return (uint64_t)atomic_load(&rt_ios_frames);
     } metalCheck:^BOOL {
@@ -1287,11 +1296,20 @@ void p2_controls_trigger_pause(void) {
 }
 
 BOOL p2_controls_fps_visible(void) {
-    return g_gamepad ? g_gamepad.fpsOverlay.isCounterVisible : YES;
+    return g_gamepad ? g_gamepad.fpsOverlay.isCounterVisible : NO;
 }
 
 void p2_controls_set_fps_visible(BOOL visible) {
     [g_gamepad.fpsOverlay setCounterVisible:visible persist:YES];
+}
+
+BOOL p2_controls_game_instructor(void) {
+    return rt_ios_game_instructor() != 0;
+}
+
+void p2_controls_set_game_instructor(BOOL enabled) {
+    rt_ios_set_game_instructor(enabled ? 1 : 0);
+    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:kInstructorKey];
 }
 
 BOOL p2_controls_trackpad_mode(void) {

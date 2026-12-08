@@ -1,78 +1,56 @@
 # Portal 2 for iPhone, iPad, iPhone Duo, and Mac
 
 [![CI](https://github.com/NicholasDominici/portal2-ios/actions/workflows/ci.yml/badge.svg)](https://github.com/NicholasDominici/portal2-ios/actions/workflows/ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/NicholasDominici/portal2-ios?label=Download%20IPA)](https://github.com/NicholasDominici/portal2-ios/releases/latest)
 
-Native Apple Silicon static recompilation of **Portal 2** (plus Half-Life 2, Portal, and macOS Portal Stories: Mel) with Direct3D 9 on Metal graphics, a flat Aperture Laboratories iPhone & iPhone Duo DS-mode gamepad, trackball swipe-to-look aiming, and a floating Save States dock with screenshot cards and prismatic Metal load transitions.
+Native Apple Silicon static recompilation of **Portal 2** (plus Half-Life 2, Portal, and macOS Portal Stories: Mel) with Direct3D 9 on Metal graphics, in-app Steam library download & Files import, a flat Aperture Laboratories iPhone & iPhone Duo DS-mode gamepad, trackball swipe-to-look aiming, and a floating Save States dock with screenshot cards and prismatic Metal load transitions.
 
-It is not an emulator: the Linux x86 binaries are statically lifted to C and compiled directly to native ARM64 machine code with Direct3D 9 translated to Metal (`libd3d9metal`). **No JIT or jailbreak is required.**
+It is not an emulator: the Linux x86 binaries are statically lifted to C and compiled directly to native ARM64 machine code with Direct3D 9 translated to Metal (`libd3d9metal`). **No JIT, jailbreak, or Mac build is required.**
 
-**You must own the game on Steam.** This repository contains only source code and build tools — no Valve binaries or game assets are included, and this project is not affiliated with Valve Corporation. Built on **[kanapitsas/source-recomp](https://github.com/kanapitsas/source-recomp)** (forked at `9b97ad0`).
+## Quick Install (iPhone, iPad, & iPhone Duo)
 
-## Installing
+### Step 1: Download & sideload the IPA
 
-You need an **Apple Silicon Mac**, **Xcode** (with the iOS platform installed), **Rust** (from [rustup](https://rustup.rs) for the Metal renderer), and your own Steam copy of **Portal 2** (plus its Linux binaries via `download_depot 620 661`).
+1. Download **`Portal2-iOS-unsigned.ipa`** from **[GitHub Releases](https://github.com/NicholasDominici/portal2-ios/releases/latest)**.
+2. Sideload it onto your iPhone, iPad, or iPhone Duo using **[AltStore](https://altstore.io/)**, **[SideStore](https://sidestore.io/)**, **[Sideloadly](https://sideloadly.io/)**, or **[LiveContainer](https://github.com/LiveContainer/LiveContainer)**.
 
-### 1. Prepare your Mac & fetch your Portal 2 Linux binaries
+> **Free Apple ID vs. Paid Apple Developer account:** Free Apple IDs work out of the box (refresh every 7 days). Paid Apple Developer accounts sign for 1 year and preserve the `increased-memory-limit` entitlement for extra RAM headroom. Keep the same Apple ID and bundle ID when updating so your saves stay intact.
 
-```sh
-sudo xcode-select -s /Applications/Xcode.app
-brew install cmake ninja xcodegen
-git clone https://github.com/NicholasDominici/portal2-ios.git
-cd portal2-ios
-```
+### Step 2: Add Portal 2 inside the app (pick Option A or Option B)
 
-Open the Steam console (`open steam://open/console`) with the Steam account that owns Portal 2 and download the Linux binaries (~90 MB):
+Open **Portal 2** on your device to launch the built-in **Portal 2 Setup** screen (also available anytime under **Settings → Game Data & Steam Import**).
 
-```text
-download_depot 620 661
-```
+#### Option A: Sign in with Steam (Easiest — Automatic Download)
 
-Wait for **“Depot download complete”**. (You also need the regular Steam **Portal 2** game folder — macOS, Windows, or `download_depot 620 621`.)
+1. Enter your **Steam username** and **password** right inside the **Portal 2 Setup** screen and tap **Sign in & Download Portal 2**.
+2. Approve the login in your **Steam Mobile App** (or enter your 5-character Steam Guard Authenticator / Email code).
+3. Portal 2 automatically checks that the game is in your Steam library, downloads **Portal 2** and the **Steam Linux build (`depot 661`)** straight to your device (with resume support), prepares its runtime modules on-device, and unlocks **Launch Portal 2**.
 
-### 2. Build an unsigned slim IPA for iOS / iPadOS / iPhone Duo
+*(Credentials are encrypted with Steam's RSA key and sent directly to Steam — nothing is stored.)*
 
-```sh
-./setup.sh --game portal2 --ios --ipa
-```
+#### Option B: Import from Files (Using Your Steam Linux Build)
 
-*(Pass custom paths if Steam isn't in the default folder: `./setup.sh --game portal2 --ios --ipa "/path/to/Portal 2" "/path/to/depot_661"`.)*
+Already have Portal 2 on a PC, Mac, Linux machine, or Steam Deck? Grab the game files + Steam Linux build once and import them straight inside the app:
 
-This recompiles Portal 2 to native ARM64 + Metal, packages a **slim ZIP32 unsigned IPA (~100 MB)** at `dist/Portal2-iOS-unsigned.ipa` (plus `.sha256`), and exports the companion data folder `dist/Portal2-Data/` (`game/`, `prep/`, `linux/`) — **without requiring an Apple Developer certificate or connected phone during the build**.
-
-### 3. Install on your iPhone, iPad, or iPhone Duo
-
-#### Option A: AltStore, SideStore, Sideloadly, or LiveContainer (Recommended)
-
-`dist/Portal2-iOS-unsigned.ipa` is a standard ZIP32 unsigned IPA (no stale `_CodeSignature` or `embedded.mobileprovision`), has iOS Files app sharing enabled (`UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace`), and embeds `com.apple.developer.kernel.increased-memory-limit` in the `Portal2` Mach-O executable's ad-hoc signature so re-signing tools keep it:
-
-1. **Sideload the slim IPA** with **[Sideloadly](https://sideloadly.io/)** (USB), **[AltStore](https://altstore.io/)**, **[SideStore](https://sidestore.io/)**, or **[LiveContainer](https://github.com/LiveContainer/LiveContainer)** (no JIT or jailbreak needed).
-2. **Copy the companion game data once** (~11.5 GB): drag the `game`, `prep`, and `linux` folders from `dist/Portal2-Data/` into **Finder → your iPhone/iPad → Files → Portal 2** over USB (or via the iOS **Files** app under **On My iPhone/iPad → Portal 2**). The app automatically excludes `game/`, `prep/`, and `linux/` from iCloud device backups while keeping your saves (`portal2-userdata/` and `savestates/`).
-3. **Launch Portal 2.** If launched before copying data, Portal 2 displays a clear prompt naming any missing folder and lets you tap **Check Again** once copied.
-
-> **Free Apple ID vs. Paid Apple Developer account:** Free Apple IDs work out of the box (re-sign every 7 days). Paid Apple Developer accounts sign for 1 year and preserve `com.apple.developer.kernel.increased-memory-limit` for maximum memory headroom. Keep the same Apple ID and bundle ID when updating so your saves stay intact.
-
-#### Option B: Direct Xcode signing & USB install
-
-If your Apple ID is signed into **Xcode → Settings → Accounts** (with an Apple Development certificate under **Manage Certificates**) and your iPhone is connected with **Settings → Privacy & Security → Developer Mode** enabled:
-
-```sh
-./setup.sh --game portal2 --ios
-```
-
-This signs, installs `build/ios/device/Portal2.app`, and copies the companion data directly over USB (`tools/ios_device.sh install` updates the app binary later without recopying data).
-
-#### Option C: Play on macOS
-
-```sh
-./setup.sh --game portal2
-```
-
-Creates `~/Applications/Portal 2 Natif.app`. See [README.upstream.md](README.upstream.md) for Half-Life 2 (`--game hl2`), Portal (`--game portal1`), Portal Stories: Mel (`--game mel`), Puzzle Maker, and LAN co-op.
+1. **Get the Steam Linux build (`depot 661`)** (~90 MB):
+   - **On Windows or macOS:** Open **`steam://open/console`** in your browser (or launch Steam with `-console`), then run:
+     ```text
+     download_depot 620 661
+     ```
+     Wait for **“Depot download complete”** — Steam prints the exact `depot_661` folder path (containing `portal2_linux`, `bin/linux32/`, and `portal2/bin/linux32/`).
+     *(If Portal 2 isn't already installed on that machine, also run `download_depot 620 621` for the game data.)*
+   - **On Linux or Steam Deck:** Your existing `steamapps/common/Portal 2/` folder already contains **both** the game files (`portal2/`, `portal2_dlc1/`, `portal2_dlc2/`, `platform/`) **and** the Linux build (`portal2_linux`, `bin/linux32/`, `portal2/bin/linux32/`) in one folder!
+2. **Transfer to your iPhone/iPad:** Copy the folder(s) via iCloud Drive, AirDrop, a USB drive, or **Finder → your iPhone/iPad → Files**.
+3. **Import in-app:** Tap **Import Game Folder from Files** in **Portal 2 Setup** and select your folder (you can pick a combined Linux Portal 2 folder, or import your Portal 2 game folder and `depot_661` folder one after the other).
+4. Portal 2 automatically copies the files, generates its runtime modules on-device in under a second, excludes game data from iCloud backups (while keeping your saves backed up), and enables **Launch Portal 2**.
 
 ## What's included
 
+- **In-App Steam Downloader & Files Importer**:
+  - Sign in directly with Steam (RSA-encrypted credentials + Steam Guard Mobile App approval, TOTP, and Email code support) to verify Portal 2 ownership and download both Portal 2 and the Steam Linux build (`depot 661`) with concurrent CDN chunks and automatic SHA-1 resume.
+  - Import any Portal 2 game folder, `depot_661` Linux build, or combined Linux/Steam Deck install from the iOS Files app (`UIDocumentPickerViewController`), with automatic on-device ELF module preparation (`p2_elfprep`) — no Mac required.
 - **Native ARM64 + Metal rendering (`libd3d9metal`)**:
-  - Static x86 → C → ARM64 recompilation from [kanapitsas/source-recomp](https://github.com/kanapitsas/source-recomp) with native Direct3D 9 on Metal (`mtld3d`), 60/120 Hz frame pacing, MetalFX upscaling, optional Apple Metal Performance HUD, and OpenGL ES 3 fallback (`gl4es`).
+  - Static x86 → C → ARM64 recompilation with native Direct3D 9 on Metal (`mtld3d`), iOS-tuned memory caps, 60/120 Hz frame pacing, MetalFX upscaling, optional Apple Metal Performance HUD, and OpenGL ES 3 fallback (`gl4es`).
 - **Floating Save States Dock**:
   - Frosted-glass bottom dock anchored over the live game viewport (floating cleanly at the bottom of the **upper game screen** in iPhone Duo DS Mode so the lower gamepad stays unobstructed).
   - 8 persistent slots backed by native Source Engine `.sav` files (`VEngineClient015::ClientCmd_Unrestricted`) paired with live 16:9 JPEG screenshots captured directly from Metal or OpenGL ES.
@@ -83,16 +61,32 @@ Creates `~/Applications/Portal 2 Natif.app`. See [README.upstream.md](README.ups
   - Enlarged dynamic left analog walk stick with linear Source move-response patching (`joy_response_move = 0`) and folded Duo cover camera-dot clearance.
   - Right-half **trackball Swipe-to-Look** aiming (1:1 relative motion, `1.0× → 2.4×` smoothstep acceleration, exponential flick inertia, instant touch-down brake, no floating look reticle), plus optional virtual look stick and 100 Hz view-aligned CoreMotion gyro aiming.
   - Half-folded & portrait **iPhone Duo DS Mode** (`UIHingeInteraction` + `divisionRegionKind`) placing gameplay on the upper display and a flat midnight-slate Aperture Laboratories deck on the lower display, plus Custom Landscape Viewport scaling/offsetting and **External TV pad-only mode** (AirPlay / USB-C).
-  - Movable top-center **Gear** button opening a native iOS Page-Sheet Settings drawer (Save States, Quick Save/Load, Orientation `Auto/Landscape/Portrait`, FPS HUD, Metal Performance HUD, Custom Viewport, Aim Mode, Sensitivity, Gyro, CoreHaptics, and Virtual Gamepad visibility).
+  - Movable top-center **Gear** button opening a native iOS Page-Sheet Settings drawer (Save States, Quick Save/Load, Game Data & Steam Import, Orientation `Auto/Landscape/Portrait`, FPS HUD, Metal Performance HUD, Custom Viewport, Aim Mode, Sensitivity, Gyro, CoreHaptics, Tutorial Hints toggle, and Virtual Gamepad visibility).
   - Full Bluetooth/USB controller support (DualSense, Xbox, Switch, MFi, 8BitDo) with automatic on-screen hide.
 
-## Requirements
+## Building from Source (Optional — Apple Silicon Mac)
 
-- **Mac (for building):** Apple Silicon Mac on macOS 15 or newer, full Xcode (iOS 17+ SDK; Xcode 27.1+ for native iPhone Duo full-screen & hinge APIs), Homebrew (`cmake`, `ninja`, `xcodegen`), Python 3.9+, and Rust (`rustup`, 1.99+ for iOS Metal).
-- **iPhone / iPad / iPhone Duo:** iOS / iPadOS 17 or newer (iOS 27.1+ for iPhone Duo fold/hinge APIs) and ~12 GB free space.
-- **Game files:** Your own Steam copy of Portal 2 (`portal2/`, `portal2_dlc2/`, `platform/`) and Linux depot 661 (`download_depot 620 661`).
+If you prefer to compile the app or macOS port yourself, you need an **Apple Silicon Mac** (macOS 15+), **Xcode** (iOS 17+ SDK; Xcode 27.1+ for iPhone Duo fold/hinge APIs), **Homebrew** (`cmake`, `ninja`, `xcodegen`), **Rust** ([rustup](https://rustup.rs)), and your Steam copy of Portal 2 + Linux `depot 661`.
 
-## Building, testing, and publication audit
+```sh
+sudo xcode-select -s /Applications/Xcode.app
+brew install cmake ninja xcodegen
+git clone https://github.com/NicholasDominici/portal2-ios.git
+cd portal2-ios
+
+# Build slim unsigned IPA (~100 MB) at dist/Portal2-iOS-unsigned.ipa
+./setup.sh --game portal2 --ios --ipa
+
+# Or sign & install directly over USB with your Xcode Apple ID
+./setup.sh --game portal2 --ios
+
+# Or build & play natively on macOS (~/Applications/Portal 2 Natif.app)
+./setup.sh --game portal2
+```
+
+*(Pass custom paths if Steam isn't in the default folder: `./setup.sh --game portal2 --ios --ipa "/path/to/Portal 2" "/path/to/depot_661"`.)*
+
+### Testing & publication audit
 
 Run the full source test suite (no game files required):
 
@@ -107,19 +101,18 @@ To package an unsigned IPA directly after an existing build:
 ```sh
 python3 tools/build_ios.py --target device --release --deps deps/ios-deps/device \
   --unsigned --ipa dist/Portal2-iOS-unsigned.ipa
-python3 tools/package_ipa.py --game portal2 --export-data dist/Portal2-Data
 ```
 
 For upstream macOS/iOS architecture, Half-Life 2, Portal 1, Portal Stories: Mel, LAN co-op, and troubleshooting, see [README.upstream.md](README.upstream.md), [docs/ios.md](docs/ios.md), [docs/usage.md](docs/usage.md), and [docs/PROVENANCE.md](docs/PROVENANCE.md).
 
-## Credits and license
+## Credits, disclaimer, and license
 
-Built on **[kanapitsas/source-recomp](https://github.com/kanapitsas/source-recomp)** (GNU GPL v3.0) by Raphaël Kanapitsas and contributors, along with:
+Built on **[kanapitsas/source-recomp](https://github.com/kanapitsas/source-recomp)** (forked at `9b97ad0`, GNU GPL v3.0) by Raphaël Kanapitsas and contributors, along with:
 
 - **[mtld3d](https://github.com/athei/mtld3d)** & **[kanapitsas/mtld3d](https://github.com/kanapitsas/mtld3d/tree/feat/native-host)** (zlib): Direct3D 9 on Metal renderer.
 - **[gl4es](https://github.com/ptitSeb/gl4es)** (MIT): OpenGL ES translation fallback.
 - **[SDL2](https://libsdl.org)** (zlib), **[FreeType](https://freetype.org)** (FTL), **[Steamworks.NET](https://github.com/rlabrecque/Steamworks.NET)** (MIT), and **[MacNativeGames](https://github.com/ly05010419/MacNativeGames)** (MIT).
 
-Source code is licensed under **[GNU GPL v3.0](LICENSE)**. Valve Corporation owns *Portal*, *Portal 2*, *Half-Life 2*, and all game assets; no Valve code or game files are included in this repository.
+**You must own the game on Steam.** This repository contains only source code and build tools — no Valve binaries or game assets are included, and this project is not affiliated with Valve Corporation. Valve Corporation owns *Portal*, *Portal 2*, *Half-Life 2*, and all game assets. Source code is licensed under **[GNU GPL v3.0](LICENSE)**.
 
 Related ports: [Ocarina of Time](https://github.com/NicholasDominici/oot-ios) · [Tears of the Kingdom](https://github.com/NicholasDominici/totk-ios) · [Super Mario Odyssey](https://github.com/NicholasDominici/super-mario-odyssey-ios) · [Super Smash Bros. Ultimate](https://github.com/NicholasDominici/super-smash-bros-ultimate-ios) · [Halo: CE](https://github.com/NicholasDominici/halo-ce-ios)

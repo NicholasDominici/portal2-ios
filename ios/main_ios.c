@@ -20,6 +20,8 @@
 #include <unistd.h>
 #include "game_ios.h"
 #include "metal_ios.h"
+#include "p2_elfprep.h"
+#include "p2_game_setup.h"
 #include "scene_ios.h"
 #include "settings.h"
 
@@ -139,11 +141,23 @@ int main(int argc, char **argv) {
         snprintf(documents, sizeof(documents), "%s/Documents", getenv("HOME"));
         mkdir(documents, 0755);
         // When sideloaded as a slim IPA (AltStore/SideStore/Sideloadly) without explicit
-        // CLI data paths, prompt clearly until game/, prep/, and linux/ are copied into Documents/.
+        // CLI data paths, auto-prepare Documents/prep from Documents/linux if present, and
+        // otherwise present the interactive Setup / Steam Login / Files Importer UI.
         if (argc <= 1) {
             static const struct { const char *opt, *dir; } req[] = {
                 {"--game-dir", "game"}, {"--images", "prep"}, {"--linux-root", "linux"}};
             for (;;) {
+                char linux_dir[PATH_MAX], prep_dir[PATH_MAX];
+                struct stat lst;
+                snprintf(linux_dir, sizeof(linux_dir), "%s/linux", documents);
+                snprintf(prep_dir, sizeof(prep_dir), "%s/prep", documents);
+                if (!stat(linux_dir, &lst) && S_ISDIR(lst.st_mode) && !p2_elfprep_is_ready(game->name, prep_dir)) {
+                    char prep_err[256] = "";
+                    fprintf(stderr, "[ios] auto-preparing Documents/prep from Documents/linux...\n");
+                    if (p2_elfprep_prepare(game->name, linux_dir, prep_dir, NULL, NULL, prep_err, sizeof(prep_err)) != 0) {
+                        fprintf(stderr, "[ios] auto-prep failed: %s\n", prep_err);
+                    }
+                }
                 char missing[128] = "";
                 for (size_t r = 0; r < sizeof(req) / sizeof(*req); ++r) {
                     int supplied = 0;
@@ -151,7 +165,9 @@ int main(int argc, char **argv) {
                     if (supplied) continue;
                     char path[PATH_MAX]; struct stat st;
                     snprintf(path, sizeof(path), "%s/%s", documents, req[r].dir);
-                    if (stat(path, &st) || !S_ISDIR(st.st_mode)) {
+                    int ok = (!stat(path, &st) && S_ISDIR(st.st_mode));
+                    if (ok && !strcmp(req[r].dir, "prep")) ok = p2_elfprep_is_ready(game->name, path);
+                    if (!ok) {
                         snprintf(missing + strlen(missing), sizeof(missing) - strlen(missing),
                                  "%s%s", missing[0] ? ", " : "", req[r].dir);
                     }
@@ -160,7 +176,7 @@ int main(int argc, char **argv) {
                 const char *display = !strcmp(game->name, "hl2") ? "Half-Life 2"
                                     : !strcmp(game->name, "portal1") ? "Portal" : "Portal 2";
                 fprintf(stderr, "[ios] Game Data Required: missing Documents/{%s}\n", missing);
-                rt_ios_scene_show_missing_data_alert(display, missing);
+                rt_ios_present_game_setup_blocking(display, game->name, documents);
             }
         }
         static const struct { const char *option, *folder; int create; } defaults[] = {

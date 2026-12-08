@@ -17,9 +17,11 @@
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE
 #include <SDL.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "env_ios.h"
 #include "game_ios.h"
 #include "modules.h"
 #include "p2_savestates.h"
@@ -56,9 +58,19 @@ static int linear_wanted;         // demandé par touch_controls.m
 static char saved_response[16];   // valeur du jeu à rendre ("" : rien à rendre)
 static int response = -1;         // valeur actuelle de joy_response_move (-1 : inconnue)
 static int convar_broken;         // vérification échouée : ne plus rien tenter
+static _Atomic int instructor_wanted = -1;   // 0 = désactivé par défaut sur iOS, 1 = activé par l'utilisateur
+static int instructor_applied = -1;
 
 void rt_ios_move_response_linear(int on) { linear_wanted = on; }
 int rt_ios_move_response(void) { return response; }
+void rt_ios_set_game_instructor(int on) {
+    atomic_store_explicit(&instructor_wanted, on ? 1 : 0, memory_order_relaxed);
+}
+int rt_ios_game_instructor(void) {
+    int v = atomic_load_explicit(&instructor_wanted, memory_order_relaxed);
+    if (v < 0) v = rt_ios_env_flag("P2_GAME_INSTRUCTOR", 0);
+    return v != 0;
+}
 
 static uint32_t guest_text(const char *text) {
     uint32_t address = rt_alloc((uint32_t)strlen(text) + 1);
@@ -123,6 +135,33 @@ static void update_move_response(CPU *c) {
     }
     now = convar_string(convar);
     response = now[0] ? (int)strtol(now, NULL, 10) : -1;
+}
+
+// On iOS touch controls, Portal 2's Game Instructor constantly pops up PC
+// keyboard/mouse prompts (compounded by the offline Steam stub leaving
+// game_instructor_counts.txt empty so hints repeat). Default both cvars off
+// unless the user enables "Tutorial Hints" in Aperture OS settings or sets
+// P2_GAME_INSTRUCTOR=1.
+static void update_game_instructor(CPU *c) {
+    if (convar_broken || ui_visible) return;
+    int wanted = rt_ios_game_instructor() ? 1 : 0;
+    const char *target = wanted ? "1" : "0";
+    int changed = 0;
+    static const char *const cvars[] = {"gameinstructor_enable", "cl_showhelp"};
+    for (size_t i = 0; i < sizeof(cvars) / sizeof(*cvars); ++i) {
+        uint32_t cv = find_convar(c, cvars[i]);
+        if (!cv) continue;
+        const char *cur = convar_string(cv);
+        if (strcmp(cur, target)) {
+            char prev[32];
+            snprintf(prev, sizeof(prev), "%s", cur[0] ? cur : "?");
+            if (set_convar(c, cv, target)) {
+                fprintf(stderr, "[ios] %s %s -> %s\n", cvars[i], prev, target);
+                changed = 1;
+            }
+        }
+    }
+    if (changed || instructor_applied != wanted) instructor_applied = wanted;
 }
 
 // ---- Commandes console (P2_IOS_AUTOEXEC, ci-dessous) ----------------------
@@ -286,6 +325,7 @@ void rt_ios_game_state_poll(void) {
     ui_visible = visible;
     update_savestate_engine_state(c);
     if (linear_wanted || saved_response[0]) update_move_response(c);
+    update_game_instructor(c);
     autoexec(c);
 }
 #endif

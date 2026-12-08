@@ -2,6 +2,7 @@
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE
 #import "p2_settings_sheet.h"
+#import "p2_game_setup.h"
 #import "p2_layout.h"
 #import "p2_haptics.h"
 #import "p2_savestates_view.h"
@@ -65,9 +66,9 @@ enum {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     (void)tableView;
     switch (section) {
-        case P2SecActions:  return 4;
+        case P2SecActions:  return 5;
         case P2SecDisplay:  return p2_viewport_custom_get() ? 7 : 4;
-        case P2SecControls: return 6;
+        case P2SecControls: return 7;
         case P2SecSystem:   return 1;
         default:            return 0;
     }
@@ -188,9 +189,13 @@ static UITableViewCell *make_segment_cell(NSString *title, NSArray<NSString *> *
             cell.textLabel.text = @"Quick Load (F9)";
             cell.imageView.image = [UIImage systemImageNamed:@"arrow.clockwise.circle.fill"];
             cell.imageView.tintColor = [UIColor colorWithRed:1.0 green:0.48 blue:0.02 alpha:1.0];
-        } else {
+        } else if (row == 3) {
             cell.textLabel.text = @"Toggle Portal 2 Pause Menu";
             cell.imageView.image = [UIImage systemImageNamed:@"pause.circle.fill"];
+        } else {
+            cell.textLabel.text = @"Game Data & Steam Import";
+            cell.imageView.image = [UIImage systemImageNamed:@"arrow.down.circle.fill"];
+            cell.imageView.tintColor = [UIColor colorWithRed:0.10 green:0.64 blue:1.0 alpha:1.0];
         }
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
@@ -259,6 +264,11 @@ static UITableViewCell *make_segment_cell(NSString *title, NSArray<NSString *> *
                                     p2_haptics_supported() ? @"Distinct Blue & Orange portal fire impulses" : @"Taptic fallback",
                                     p2_haptics_enabled(), YES, 205, self, @selector(switchChanged:));
         }
+        if (row == 5) {
+            return make_switch_cell(@"Tutorial Hints",
+                                    @"Show Portal 2 Game Instructor prompts (off by default for touch)",
+                                    p2_controls_game_instructor(), YES, 206, self, @selector(switchChanged:));
+        }
         return make_segment_cell(@"Virtual Gamepad", @[@"Auto", @"Always", @"Hidden"],
                                  p2_controls_visibility_mode(), 102, self, @selector(segmentChanged:));
     }
@@ -282,7 +292,8 @@ static UITableViewCell *make_segment_cell(NSString *title, NSArray<NSString *> *
         if (row == 0) p2_savestates_present(NO);
         else if (row == 1) p2_controls_trigger_quicksave();
         else if (row == 2) p2_controls_trigger_quickload();
-        else p2_controls_trigger_pause();
+        else if (row == 3) p2_controls_trigger_pause();
+        else rt_ios_present_game_setup_from_settings();
     }];
 }
 
@@ -312,6 +323,7 @@ static UITableViewCell *make_segment_cell(NSString *title, NSArray<NSString *> *
             break;
         case 203: p2_gyro_set_enabled(sw.on ? 1 : 0); break;
         case 205: p2_haptics_set_enabled(sw.on); break;
+        case 206: p2_controls_set_game_instructor(sw.on); break;
         default: break;
     }
 }

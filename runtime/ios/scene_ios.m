@@ -646,6 +646,17 @@ BOOL p2_scene_on_tv(void) { return tv_scene != nil; }
 UIViewController *p2_scene_overlay_vc(void) { return overlay_vc; }
 UIView *p2_scene_overlay_view(void) { return overlay_vc.view; }
 
+UIWindow *p2_scene_bootstrap_window(void) {
+    if (![NSThread isMainThread] || !connected) return nil;
+    if (!bootstrap_window) {
+        bootstrap_window = [[UIWindow alloc] initWithWindowScene:connected];
+        bootstrap_window.rootViewController = [P2BootstrapController new];
+        bootstrap_window.backgroundColor = UIColor.blackColor;
+    }
+    [bootstrap_window makeKeyAndVisible];
+    return bootstrap_window;
+}
+
 void rt_ios_scene_show_missing_data_alert(const char *app_name, const char *missing_folders) {
     if (![NSThread isMainThread] || !connected) return;
     if (!bootstrap_window) {

@@ -144,8 +144,15 @@ int rt_ios_metal_prepare(void) {
         snprintf(cache, sizeof(cache), "%s/Library/Caches/d3d9metal", home);
         setenv("P2_D3D9_CACHE", cache, 0);   // runtime/d3d9.c crée le dossier
     }
-    char ours[128];
-    rt_ios_metal_config(ours, sizeof(ours));
+    char ours[256];
+    char fps_keys[128];
+    rt_ios_metal_config(fps_keys, sizeof(fps_keys));
+    // Tighter iOS Metal memory caps than macOS desktop defaults (runtime/d3d9.c) so
+    // Host_Changelevel overlaps stay safely below iOS Jetsam limits. User-supplied
+    // MTLD3D_CONFIG still comes last and wins.
+    snprintf(ours, sizeof(ours),
+             "memory.pageboxPoolCapMB=32;memory.vbibRetentionCapMB=96;memory.vramBudgetMB=512;%s",
+             fps_keys);
     const char *given = getenv("MTLD3D_CONFIG");
     if (!given || !*given) setenv("MTLD3D_CONFIG", ours, 1);
     else {

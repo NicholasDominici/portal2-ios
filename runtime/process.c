@@ -292,9 +292,12 @@ static int process_shim(CPU *c, const char *name) {
         errno = error;
         if (status == -1) rt_finish(c, -1); else c->eax = rt_linux_wait_status(status);
     } else if (!strcmp(name, "_exit")) {
-        _exit((int)(rt_arg32(c, 0) & 0xff));
+        int status = (int)(rt_arg32(c, 0) & 0xff);
+        if (status) { fprintf(stderr, "[rt] guest _exit(%d)\n", status); fflush(stderr); }
+        _exit(status);
     } else if (!strcmp(name, "exit")) {
         int status = (int)rt_arg32(c, 0);
+        if (status) { fprintf(stderr, "[rt] guest exit(%d)\n", status); fflush(stderr); }
         run_guest_atexit(c);
         exit(status);
     } else if (!strcmp(name, "alarm")) {

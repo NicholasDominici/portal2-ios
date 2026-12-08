@@ -41,7 +41,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 FRAMEWORKS = ['UIKit', 'Foundation', 'CoreGraphics', 'CoreText', 'QuartzCore', 'OpenGLES', 'Metal', 'AVFoundation',
-              'AudioToolbox', 'CoreAudio', 'CoreMotion', 'GameController', 'CoreHaptics', 'CoreBluetooth', 'OpenAL']
+              'AudioToolbox', 'CoreAudio', 'CoreMotion', 'GameController', 'CoreHaptics', 'CoreBluetooth', 'OpenAL',
+              'Security', 'UniformTypeIdentifiers']
 # Frameworks de libd3d9metal en plus de ceux de l'app (otool -L de sa dylib iOS).
 D3D9METAL_FRAMEWORKS = ['MetalFX', 'CoreVideo', 'CoreFoundation']
 TARGETS = {
@@ -140,7 +141,7 @@ def main():
     build_game.write_link_response(response, objects)
     libs = [str(deps / 'lib' / n) for n in ('libSDL2main.a', 'libSDL2.a', 'libgl4es.a', 'libfreetype.a')]
     frameworks = FRAMEWORKS + (D3D9METAL_FRAMEWORKS if d3d9metal else [])
-    link = ['clang', *base, f'@{response}', *libs, *([str(d3d9metal)] if d3d9metal else []), '-liconv',
+    link = ['clang', *base, f'@{response}', *libs, *([str(d3d9metal)] if d3d9metal else []), '-liconv', '-lz', '-llzma',
             *[x for f in frameworks for x in ('-framework', f)],
             # Lié au SDK courant (27.1+) : un SDK plus ancien met l'app en mode de compatibilité
             # sur l'iPhone Duo (1334×750 points, bandes noires). UIScene : runtime/ios/scene_ios.m.

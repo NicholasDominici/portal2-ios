@@ -182,7 +182,8 @@ void FcDefaultSubstitute(FcPattern *p) { (void)p; }
 // Familles Windows/Linux que Source demande souvent, et leur équivalent iOS.
 static const char *alias(const char *family) {
     static const char *table[][2] = {
-        {"Tahoma", "Verdana"}, {"Lucida Console", "Menlo"}, {"Courier", "Courier New"},
+        {"Tahoma", "Helvetica"}, {"Verdana", "Helvetica"}, {"Trebuchet MS", "Helvetica Neue"},
+        {"Consolas", "Menlo"}, {"Lucida Console", "Menlo"}, {"Courier", "Courier New"},
         {"Marlett", "Arial"}, {"DejaVu Sans", "Helvetica"}, {"Liberation Sans", "Arial"},
         {"sans-serif", "Helvetica"}, {"monospace", "Menlo"}, {"serif", "Times New Roman"},
         // Polices de secours CJK de vguimatsurface.so (runtime/fonts.c).
@@ -277,11 +278,15 @@ FcFontSet *FcFontList(FcConfig *c, FcPattern *p, FcObjectSet *os) {
     pthread_mutex_lock(&index_lock);
     set->fonts = calloc((size_t)(font_count ? font_count : 1), sizeof(*set->fonts));
     if (!set->fonts) { pthread_mutex_unlock(&index_lock); free(set); return NULL; }
-    for (int i = 0; i < font_count; ++i) {
-        if (family && strcasecmp(family, fonts[i].family)) continue;
-        if (style && strcasecmp(style, fonts[i].style)) continue;
-        FcPattern *font = font_pattern(&fonts[i]);
-        if (font) set->fonts[set->nfont++] = font;
+    for (int pass = 0; pass < 2 && set->nfont == 0; ++pass) {
+        const char *want = pass ? "Helvetica" : family;
+        for (int i = 0; i < font_count; ++i) {
+            if (want && !family_score(want, fonts[i].family)) continue;
+            if (!pass && style && strcasecmp(style, fonts[i].style)) continue;
+            FcPattern *font = font_pattern(&fonts[i]);
+            if (font) set->fonts[set->nfont++] = font;
+        }
+        if (!family) break;
     }
     set->sfont = font_count;
     pthread_mutex_unlock(&index_lock);

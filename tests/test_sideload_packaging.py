@@ -47,10 +47,12 @@ class SideloadPackagingTests(unittest.TestCase):
     def test_main_ios_excludes_game_data_from_backup_and_alerts_when_missing(self):
         src = (ROOT / 'ios/main_ios.c').read_text()
         self.assertIn('kCFURLIsExcludedFromBackupKey', src)
-        self.assertIn('rt_ios_scene_show_missing_data_alert', src)
-        scene = (ROOT / 'runtime/ios/scene_ios.m').read_text()
-        self.assertIn('Game Data Required', scene)
-        self.assertIn('Check Again', scene)
+        self.assertIn('p2_elfprep_prepare', src)
+        self.assertIn('rt_ios_present_game_setup_blocking', src)
+        setup = (ROOT / 'runtime/ios/p2_game_setup.m').read_text()
+        self.assertIn('Sign in & Download Portal 2', setup)
+        self.assertIn('Import Game Folder from Files', setup)
+        self.assertIn('UIDocumentPickerViewController', setup)
 
     def test_build_ios_supports_unsigned_and_ipa_flags(self):
         src = (ROOT / 'tools/build_ios.py').read_text()

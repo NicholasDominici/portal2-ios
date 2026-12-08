@@ -14,6 +14,9 @@ void p2_controls_trigger_pause(void);
 BOOL p2_controls_fps_visible(void);
 void p2_controls_set_fps_visible(BOOL visible);
 
+BOOL p2_controls_game_instructor(void);
+void p2_controls_set_game_instructor(BOOL enabled);
+
 BOOL p2_controls_trackpad_mode(void);
 void p2_controls_set_trackpad_mode(BOOL trackpad);
 
