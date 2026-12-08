@@ -3,9 +3,9 @@
 [![CI](https://github.com/NicholasDominici/portal2-ios/actions/workflows/ci.yml/badge.svg)](https://github.com/NicholasDominici/portal2-ios/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/NicholasDominici/portal2-ios?label=Download%20IPA)](https://github.com/NicholasDominici/portal2-ios/releases/latest)
 
-Native Apple Silicon static recompilation of **Portal 2** (plus Half-Life 2, Portal, and macOS Portal Stories: Mel) with Direct3D 9 on Metal graphics, in-app Steam library download & Files import, a flat Aperture Laboratories iPhone & iPhone Duo DS-mode gamepad, trackball swipe-to-look aiming, and a floating Save States dock with screenshot cards and prismatic Metal load transitions.
+Native Apple Silicon static recompilation of **Portal 2** (plus Half-Life 2, Portal, and macOS Portal Stories: Mel) with Direct3D 9 on Metal graphics, in-app Steam library download & Files import, a flat Aperture Laboratories iPhone & iPhone Duo DS-mode gamepad, trackball swipe-to-look aiming.
 
-It is not an emulator: the Linux x86 binaries are statically lifted to C and compiled directly to native ARM64 machine code with Direct3D 9 translated to Metal (`libd3d9metal`). **No JIT, jailbreak, or Mac build is required.**
+This is NOT an emulator.  The Linux x86 binaries are statically lifted to C and compiled directly to native ARM64 machine code with Direct3D 9 translated to Metal (`libd3d9metal`). **No JIT, jailbreak, or Mac build is required!**
 
 ## Quick Install (iPhone, iPad, & iPhone Duo)
 
