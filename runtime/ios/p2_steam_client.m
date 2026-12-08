@@ -229,13 +229,54 @@ static NSString *eresult_message(int32_t eresult) {
                                          error:(NSError **)outError {
     NSData *pbData = [NSData dataWithBytes:pb->data length:pb->len];
     NSString *b64 = [pbData base64EncodedStringWithOptions:0];
-    NSString *urlStr = [NSString stringWithFormat:@"https://api.steampowered.com/IAuthenticationService/%@/v1/", method];
+    NSString *urlStr = [NSString stringWithFormat:@"https://api.steampowered.com/IAuthenticationService/%@/v1/?format=json", method];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr]];
     req.HTTPMethod = @"POST";
     [req setValue:@"application/x-www-form-urlencoded" forHTTPHeaderField:@"Content-Type"];
     NSString *body = [NSString stringWithFormat:@"input_protobuf_encoded=%@", url_encode_form(b64)];
     req.HTTPBody = [body dataUsingEncoding:NSUTF8StringEncoding];
     return [self httpJSONRequest:req eresult:outEResult error:outError];
+}
+
+// ---- Step 1a: Begin Passwordless QR / Steam App Login ----
+
+- (void)beginQRLoginWithCompletion:(void (^)(NSString *_Nullable, NSError *_Nullable))completion {
+    atomic_store(&_cancelled, 0);
+    self.refreshToken = nil;
+    self.accountName = nil;
+
+    dispatch_async(self.workQueue, ^{
+        P2PbBuf reqPb;
+        p2_pb_init(&reqPb);
+        p2_steam_encode_begin_auth_qr(&reqPb);
+        int32_t er = 1;
+        NSError *err = nil;
+        NSDictionary *json = [self postSteamAuthMethod:@"BeginAuthSessionViaQR"
+                                              protobuf:&reqPb
+                                               eresult:&er
+                                                 error:&err];
+        p2_pb_free(&reqPb);
+        if (!json || er != 1) {
+            NSError *finalErr = (er != 1) ? steam_error(er, eresult_message(er)) : (err ?: steam_error(-17, @"Could not start Steam QR sign-in."));
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, finalErr); });
+            return;
+        }
+        NSDictionary *resp = [json[@"response"] isKindOfClass:[NSDictionary class]] ? json[@"response"] : nil;
+        NSString *cidStr = [NSString stringWithFormat:@"%@", resp[@"client_id"] ?: @"0"];
+        NSString *reqB64 = resp[@"request_id"];
+        NSString *urlStr = resp[@"challenge_url"];
+        self->_clientID = strtoull(cidStr.UTF8String, NULL, 10);
+        self->_steamID = 0;
+        self.requestID = reqB64.length ? [[NSData alloc] initWithBase64EncodedString:reqB64 options:0] : nil;
+
+        if (!self->_clientID || !self.requestID.length || !urlStr.length) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(nil, steam_error(-18, @"Steam did not return a QR challenge URL."));
+            });
+            return;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(urlStr, nil); });
+    });
 }
 
 // ---- Step 1: Begin Steam Login ----
@@ -428,9 +469,10 @@ static NSString *eresult_message(int32_t eresult) {
 // ---- Step 2b: Poll for refresh_token ----
 
 - (void)pollUntilAuthenticatedWithStatus:(void (^_Nullable)(NSString *))statusBlock
+                        challengeRefresh:(void (^_Nullable)(NSString *))refreshBlock
                               completion:(void (^)(NSError *_Nullable))completion {
     dispatch_async(self.workQueue, ^{
-        for (int attempt = 0; attempt < 90; ++attempt) {
+        for (int attempt = 0; attempt < 120; ++attempt) {
             if (atomic_load(&self->_cancelled)) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     completion(steam_error(-999, @"Cancelled."));
@@ -458,6 +500,12 @@ static NSString *eresult_message(int32_t eresult) {
                 return;
             }
             NSDictionary *resp = [json[@"response"] isKindOfClass:[NSDictionary class]] ? json[@"response"] : nil;
+            NSString *newCID = [resp[@"new_client_id"] isKindOfClass:[NSString class]] ? resp[@"new_client_id"] : nil;
+            if (newCID.length) self->_clientID = strtoull(newCID.UTF8String, NULL, 10);
+            NSString *newURL = [resp[@"new_challenge_url"] isKindOfClass:[NSString class]] ? resp[@"new_challenge_url"] : nil;
+            if (newURL.length && refreshBlock) {
+                dispatch_async(dispatch_get_main_queue(), ^{ refreshBlock(newURL); });
+            }
             NSString *rt = resp[@"refresh_token"];
             NSString *acct = resp[@"account_name"];
             if (acct.length) self.accountName = acct;
@@ -468,13 +516,13 @@ static NSString *eresult_message(int32_t eresult) {
             }
             if (statusBlock && attempt == 0) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    statusBlock(@"Waiting for Steam Guard approval...");
+                    statusBlock(@"Waiting for Steam approval...");
                 });
             }
-            usleep(2000 * 1000);
+            usleep(2500 * 1000);
         }
         dispatch_async(dispatch_get_main_queue(), ^{
-            completion(steam_error(-16, @"Timed out waiting for Steam Guard confirmation."));
+            completion(steam_error(-16, @"Timed out waiting for Steam confirmation."));
         });
     });
 }

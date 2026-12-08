@@ -91,6 +91,7 @@ int p2_steam_encode_begin_auth_credentials(const char *account_name,
                                            const char *encrypted_password_b64,
                                            uint64_t encryption_timestamp,
                                            P2PbBuf *out);
+int p2_steam_encode_begin_auth_qr(P2PbBuf *out);
 int p2_steam_encode_update_guard_code(uint64_t client_id, uint64_t steamid,
                                       const char *code, int32_t code_type,
                                       P2PbBuf *out);

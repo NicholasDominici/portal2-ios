@@ -40,7 +40,7 @@ import package_ipa
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-FRAMEWORKS = ['UIKit', 'Foundation', 'CoreGraphics', 'CoreText', 'QuartzCore', 'OpenGLES', 'Metal', 'AVFoundation',
+FRAMEWORKS = ['UIKit', 'Foundation', 'CoreGraphics', 'CoreImage', 'CoreText', 'QuartzCore', 'OpenGLES', 'Metal', 'AVFoundation',
               'AudioToolbox', 'CoreAudio', 'CoreMotion', 'GameController', 'CoreHaptics', 'CoreBluetooth', 'OpenAL',
               'Security', 'UniformTypeIdentifiers']
 # Frameworks de libd3d9metal en plus de ceux de l'app (otool -L de sa dylib iOS).

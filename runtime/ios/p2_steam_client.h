@@ -32,7 +32,11 @@ typedef NS_ENUM(NSInteger, P2SteamGuardMode) {
 @property (nonatomic, readonly, copy, nullable) NSString *accountName;
 @property (nonatomic, readonly, assign) BOOL isAuthenticated;
 
-// Step 1: Begin Steam login with username + password (encrypted with Steam's RSA public key).
+// Step 1a: Begin passwordless QR / Steam Mobile App sign-in (returns https://s.team/q/... challenge URL).
+- (void)beginQRLoginWithCompletion:(void (^)(NSString *_Nullable challengeURL,
+                                             NSError *_Nullable error))completion;
+
+// Step 1b: Begin Steam login with username + password (encrypted with Steam's RSA public key).
 - (void)beginLoginWithUsername:(NSString *)username
                       password:(NSString *)password
                     completion:(void (^)(P2SteamAuthChallenge *_Nullable challenge,
@@ -42,9 +46,10 @@ typedef NS_ENUM(NSInteger, P2SteamGuardMode) {
 - (void)submitGuardCode:(NSString *)code
              completion:(void (^)(NSError *_Nullable error))completion;
 
-// Step 2b: Poll Steam until login is approved (returns immediately after code confirmation or
-// waits for Steam Mobile App tap).
+// Step 2b: Poll Steam until login is approved (supports QR challenge refresh URLs as well as
+// Mobile App / code confirmation).
 - (void)pollUntilAuthenticatedWithStatus:(void (^_Nullable)(NSString *status))statusBlock
+                        challengeRefresh:(void (^_Nullable)(NSString *newChallengeURL))refreshBlock
                               completion:(void (^)(NSError *_Nullable error))completion;
 
 // Step 3: Connect to Steam CM, verify Portal 2 (AppID 620) ownership in the user's library,

@@ -399,6 +399,21 @@ int p2_steam_encode_begin_auth_credentials(const char *account_name,
     return out->oom ? -1 : 0;
 }
 
+int p2_steam_encode_begin_auth_qr(P2PbBuf *out) {
+    P2PbBuf dev;
+    p2_pb_init(&dev);
+    p2_pb_field_string(&dev, 1, "Portal 2 iOS");
+    p2_pb_field_varint(&dev, 2, 2);   // k_EAuthTokenPlatformType_MobileApp
+    p2_pb_field_varint(&dev, 3, 20);  // EOSType
+
+    p2_pb_field_string(out, 1, "Portal 2 iOS");
+    p2_pb_field_varint(out, 2, 2);    // platform_type = MobileApp
+    p2_pb_field_bytes(out, 3, dev.data, dev.len);
+    p2_pb_field_string(out, 4, "Mobile");
+    p2_pb_free(&dev);
+    return out->oom ? -1 : 0;
+}
+
 int p2_steam_encode_update_guard_code(uint64_t client_id, uint64_t steamid,
                                       const char *code, int32_t code_type,
                                       P2PbBuf *out) {

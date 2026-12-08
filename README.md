@@ -18,15 +18,15 @@ It is not an emulator: the Linux x86 binaries are statically lifted to C and com
 
 ### Step 2: Add Portal 2 inside the app (pick Option A or Option B)
 
-Open **Portal 2** on your device to launch the built-in **Portal 2 Setup** screen (also available anytime under **Settings → Game Data & Steam Import**).
+Open **Portal 2** on your device to launch the built-in Liquid Glass setup screen (also available anytime under **Settings → Game Data & Steam Import**).
 
-#### Option A: Sign in with Steam (Easiest — Automatic Download)
+#### Option A: Sign in with Steam (Easiest — One Tap, Automatic Download)
 
-1. Enter your **Steam username** and **password** right inside the **Portal 2 Setup** screen and tap **Sign in & Download Portal 2**.
-2. Approve the login in your **Steam Mobile App** (or enter your 5-character Steam Guard Authenticator / Email code).
-3. Portal 2 automatically checks that the game is in your Steam library, downloads **Portal 2** and the **Steam Linux build (`depot 661`)** straight to your device (with resume support), prepares its runtime modules on-device, and unlocks **Launch Portal 2**.
+1. Tap **Open Steam App** (or scan the on-screen QR code with the **Steam Mobile App**) — no password typing required. *(Prefer a password? Tap **Use username & password** and confirm with Steam Guard.)*
+2. Portal 2 verifies ownership in your Steam library and automatically downloads **both Portal 2 and its Steam Linux build (`depot 661`)** straight from Steam with automatic resume — no PC, Mac, or manual `download_depot` command needed.
+3. Once finished, Portal 2 prepares its runtime modules on-device in under a second and unlocks **Play**.
 
-*(Credentials are encrypted with Steam's RSA key and sent directly to Steam — nothing is stored.)*
+*(Nothing is stored on external servers — sign-in talks directly to Steam using Steam's QR auth or RSA-encrypted credentials.)*
 
 #### Option B: Import from Files (Using Your Steam Linux Build)
 
@@ -41,13 +41,13 @@ Already have Portal 2 on a PC, Mac, Linux machine, or Steam Deck? Grab the game 
      *(If Portal 2 isn't already installed on that machine, also run `download_depot 620 621` for the game data.)*
    - **On Linux or Steam Deck:** Your existing `steamapps/common/Portal 2/` folder already contains **both** the game files (`portal2/`, `portal2_dlc1/`, `portal2_dlc2/`, `platform/`) **and** the Linux build (`portal2_linux`, `bin/linux32/`, `portal2/bin/linux32/`) in one folder!
 2. **Transfer to your iPhone/iPad:** Copy the folder(s) via iCloud Drive, AirDrop, a USB drive, or **Finder → your iPhone/iPad → Files**.
-3. **Import in-app:** Tap **Import Game Folder from Files** in **Portal 2 Setup** and select your folder (you can pick a combined Linux Portal 2 folder, or import your Portal 2 game folder and `depot_661` folder one after the other).
-4. Portal 2 automatically copies the files, generates its runtime modules on-device in under a second, excludes game data from iCloud backups (while keeping your saves backed up), and enables **Launch Portal 2**.
+3. **Import in-app:** Switch to the **Files** tab, tap **Choose Folder from Files**, and select your folder (you can pick a combined Linux Portal 2 folder, or import your Portal 2 game folder and `depot_661` folder one after the other).
+4. Portal 2 automatically copies the files, generates its runtime modules on-device in under a second, excludes game data from iCloud backups (while keeping your saves backed up), and unlocks **Play**.
 
 ## What's included
 
 - **In-App Steam Downloader & Files Importer**:
-  - Sign in directly with Steam (RSA-encrypted credentials + Steam Guard Mobile App approval, TOTP, and Email code support) to verify Portal 2 ownership and download both Portal 2 and the Steam Linux build (`depot 661`) with concurrent CDN chunks and automatic SHA-1 resume.
+  - Native iOS Liquid Glass setup screen with one-tap **Open Steam App** / QR code sign-in (plus username/password + Steam Guard fallback) that verifies Portal 2 ownership and automatically downloads both Portal 2 and its Steam Linux build (`depot 661`) with concurrent CDN chunks and SHA-1 resume.
   - Import any Portal 2 game folder, `depot_661` Linux build, or combined Linux/Steam Deck install from the iOS Files app (`UIDocumentPickerViewController`), with automatic on-device ELF module preparation (`p2_elfprep`) — no Mac required.
 - **Native ARM64 + Metal rendering (`libd3d9metal`)**:
   - Static x86 → C → ARM64 recompilation with native Direct3D 9 on Metal (`mtld3d`), iOS-tuned memory caps, 60/120 Hz frame pacing, MetalFX upscaling, optional Apple Metal Performance HUD, and OpenGL ES 3 fallback (`gl4es`).

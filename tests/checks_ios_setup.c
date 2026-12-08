@@ -141,6 +141,24 @@ RT_CHECK(ios_steam_manifest_decrypt_and_parse) {
     p2_pb_free(&wrapped);
 }
 
+RT_CHECK(ios_steam_qr_auth_encode) {
+    P2PbBuf buf;
+    p2_pb_init(&buf);
+    assert(p2_steam_encode_begin_auth_qr(&buf) == 0);
+    assert(buf.len > 4);
+    P2PbReader r;
+    P2PbField f;
+    p2_pb_reader_init(&r, buf.data, buf.len);
+    int saw_device_name = 0, saw_platform = 0, saw_details = 0;
+    while (p2_pb_next(&r, &f)) {
+        if (f.field == 1 && f.wire == 2 && f.len > 0) saw_device_name = 1;
+        else if (f.field == 2 && f.wire == 0 && f.varint == 2) saw_platform = 1;
+        else if (f.field == 3 && f.wire == 2 && f.len > 0) saw_details = 1;
+    }
+    assert(saw_device_name && saw_platform && saw_details);
+    p2_pb_free(&buf);
+}
+
 RT_CHECK(ios_elfprep_readiness_check) {
     assert(p2_elfprep_is_ready("portal2", "/nonexistent/prep/dir") == 0);
 }
