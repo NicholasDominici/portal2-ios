@@ -30,7 +30,9 @@ EXPORTS = Plat_IsInBenchmarkMode Plat_SetBenchmarkMode AreAllAssertsDisabled Set
 # in parallel and only what changed. Same flags as the former one-shot links.
 OBJ := build/obj
 OBJ_UBSAN := build/obj-ubsan
-UBSAN_FLAGS := -O1 -fsanitize=undefined -fno-sanitize-recover=all
+# COM/Steam/GL vtable thunks dispatch typed host callbacks through void* slots;
+# exclude -fsanitize=function so x86_64 Clang matches arm64 UBSan behavior.
+UBSAN_FLAGS := -O1 -fsanitize=undefined -fno-sanitize=function -fno-sanitize-recover=all
 ABI_SOURCES := $(RUNTIME) build/abi-fixture.c build/pe-fixture.c tests/abi_smoke.c $(CHECKS)
 TIER0_SOURCES := $(RUNTIME) build/tier0.c tests/tier0_smoke.c
 ABI_OBJECTS := $(patsubst %.c,$(OBJ)/%.o,$(ABI_SOURCES))
