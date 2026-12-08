@@ -7,31 +7,6 @@ Native Apple Silicon static recompilation of **Portal 2** (plus Half-Life 2, Por
 
 It is not an emulator: the Linux x86 binaries are statically lifted to C and compiled directly to native ARM64 machine code with Direct3D 9 translated to Metal (`libd3d9metal`). **No JIT, jailbreak, or Mac build is required.**
 
-## Screenshots
-
-<table>
-  <tr>
-    <td align="center" width="58%">
-      <img src="docs/images/setup-steam.jpg" alt="Liquid Glass Steam Setup (Landscape)" /><br />
-      <sub><b>Liquid Glass Setup (Landscape)</b> — In-app Steam login & Files import</sub>
-    </td>
-    <td align="center" width="42%">
-      <img src="docs/images/setup-portrait.jpg" alt="Liquid Glass Steam Setup (Portrait)" /><br />
-      <sub><b>Portrait Setup</b> — AutoFill sign-in & live status rows</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="58%">
-      <img src="docs/images/gameplay-savestates.jpg" alt="Portal 2 Aperture Touch Controls and Save States Dock" /><br />
-      <sub><b>Aperture Touch Gamepad & Floating Save States</b> — 8 screenshot slots</sub>
-    </td>
-    <td align="center" width="42%">
-      <img src="docs/images/duo-ds-mode.jpg" alt="iPhone Duo DS Mode Split-Screen" /><br />
-      <sub><b>iPhone Duo DS Mode</b> — Upper gameplay screen, lower Aperture deck</sub>
-    </td>
-  </tr>
-</table>
-
 ## Quick Install (iPhone, iPad, & iPhone Duo)
 
 ### Step 1: Download & sideload the IPA
