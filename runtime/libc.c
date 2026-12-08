@@ -693,7 +693,7 @@ static void libc_dir(CPU *c, int op) {
         if (s->position >= s->entry_count) return; // fin : errno inchangé
         RtDirEntry *entry = &s->entries[s->position];
         if (strlen(entry->name) > 255) { errno = ENAMETOOLONG; rt_save_errno(c); return; }
-        if (!wide && entry->ino > UINT32_MAX) { ++s->position; errno = EOVERFLOW; rt_save_errno(c); return; }
+        // Truncate 64-bit APFS inodes like runtime/stat.c rather than failing with EOVERFLOW.
         uint32_t *slot = wide ? &s->dirent64 : &s->dirent;
         if (!*slot) *slot = rt_alloc(rt_dirent_size(wide, 255));
         if (!*slot) { errno = ENOMEM; rt_save_errno(c); return; }
