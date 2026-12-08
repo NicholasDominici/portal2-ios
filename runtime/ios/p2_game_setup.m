@@ -18,6 +18,20 @@
 
 extern UIViewController *p2_scene_overlay_vc(void); // scene_ios.m
 extern UIWindow *p2_scene_bootstrap_window(void);  // scene_ios.m
+extern void p2_scene_set_setup_orientation_override(BOOL allow_all); // scene_ios.m
+
+@interface P2SetupNavController : UINavigationController
+@end
+
+@implementation P2SetupNavController
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
+        ? UIInterfaceOrientationMaskAll
+        : UIInterfaceOrientationMaskAllButUpsideDown;
+}
+- (BOOL)shouldAutorotate { return YES; }
+- (BOOL)prefersStatusBarHidden { return YES; }
+@end
 
 // ---- Game data inspection & smart folder import helpers ----
 
@@ -452,6 +466,11 @@ static UIButton *make_glass_button(NSString *title,
     self.outerPrefWidthC = [self.outerStack.widthAnchor constraintEqualToAnchor:contentWrap.widthAnchor constant:-72];
     self.outerPrefWidthC.priority = UILayoutPriorityDefaultHigh;
 
+    NSLayoutConstraint *wrapIdealH = [contentWrap.heightAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.heightAnchor];
+    wrapIdealH.priority = UILayoutPriorityDefaultLow;
+    NSLayoutConstraint *outerCenterY = [self.outerStack.centerYAnchor constraintEqualToAnchor:contentWrap.centerYAnchor];
+    outerCenterY.priority = UILayoutPriorityDefaultHigh;
+
     [NSLayoutConstraint activateConstraints:@[
         [self.scrollView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [self.scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
@@ -464,9 +483,10 @@ static UIButton *make_glass_button(NSString *title,
         [contentWrap.bottomAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.bottomAnchor],
         [contentWrap.widthAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor],
         [contentWrap.heightAnchor constraintGreaterThanOrEqualToAnchor:self.scrollView.frameLayoutGuide.heightAnchor],
+        wrapIdealH,
 
         [self.outerStack.centerXAnchor constraintEqualToAnchor:contentWrap.centerXAnchor],
-        [self.outerStack.centerYAnchor constraintEqualToAnchor:contentWrap.centerYAnchor],
+        outerCenterY,
         self.outerTopC,
         self.outerBottomC,
         [self.outerStack.widthAnchor constraintLessThanOrEqualToConstant:760],
@@ -482,10 +502,36 @@ static UIButton *make_glass_button(NSString *title,
     [self startQRAuthSession];
 }
 
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
+        ? UIInterfaceOrientationMaskAll
+        : UIInterfaceOrientationMaskAllButUpsideDown;
+}
+
+- (BOOL)shouldAutorotate {
+    return YES;
+}
+
+- (BOOL)prefersStatusBarHidden {
+    return YES;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    p2_scene_set_setup_orientation_override(YES);
+}
+
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
-    if (self.isBeingDismissed) {
+    if (self.isBeingDismissed || self.navigationController.isBeingDismissed) {
         [self.steamClient cancel];
+    }
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    if (self.isBeingDismissed || self.navigationController.isBeingDismissed) {
+        p2_scene_set_setup_orientation_override(NO);
     }
 }
 
@@ -506,7 +552,8 @@ static UIButton *make_glass_button(NSString *title,
         self.outerStack.axis = axis;
         self.outerStack.alignment = wide ? UIStackViewAlignmentCenter : UIStackViewAlignmentFill;
         self.outerStack.distribution = wide ? UIStackViewDistributionFillEqually : UIStackViewDistributionFill;
-        self.outerStack.spacing = wide ? 32.0 : 24.0;
+        self.outerStack.spacing = wide ? 32.0 : 20.0;
+        self.leftCol.spacing = wide ? 16.0 : 12.0;
     }
 
     // Keep horizontal margins symmetric so asymmetric hardware safe areas
@@ -1349,14 +1396,16 @@ void rt_ios_present_game_setup_blocking(const char *app_name,
     __block BOOL done = NO;
     vc.onReadyToLaunch = ^{ done = YES; };
 
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    P2SetupNavController *nav = [[P2SetupNavController alloc] initWithRootViewController:vc];
     nav.modalPresentationStyle = UIModalPresentationFullScreen;
     nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 
+    p2_scene_set_setup_orientation_override(YES);
     [win.rootViewController presentViewController:nav animated:NO completion:nil];
     while (!done) {
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
     }
+    p2_scene_set_setup_orientation_override(NO);
     [win.rootViewController dismissViewControllerAnimated:YES completion:nil];
     for (int i = 0; i < 8; ++i) {
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.04, true);
@@ -1382,9 +1431,10 @@ void rt_ios_present_game_setup_from_settings(void) {
         vc.documentsDir = docs;
         vc.blockingLaunchMode = NO;
 
-        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+        P2SetupNavController *nav = [[P2SetupNavController alloc] initWithRootViewController:vc];
         nav.modalPresentationStyle = UIModalPresentationPageSheet;
         nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        p2_scene_set_setup_orientation_override(YES);
         [top presentViewController:nav animated:YES completion:nil];
     });
 }

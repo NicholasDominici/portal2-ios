@@ -104,7 +104,14 @@ static BOOL split_allowed_for_scene(UIWindowScene *scene) {
     return wide_display(scene) || UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
 }
 
+static BOOL g_setup_orientation_override = NO;
+
 static UIInterfaceOrientationMask effective_orientation_mask(UIWindowScene *scene) {
+    if (g_setup_orientation_override) {
+        return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
+            ? UIInterfaceOrientationMaskAll
+            : UIInterfaceOrientationMaskAllButUpsideDown;
+    }
     load_prefs_once();
     UIInterfaceOrientationMask autoMask;
     if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
@@ -645,6 +652,14 @@ NSInteger p2_scene_hinge_status(void) { return g_hinge_status; }
 BOOL p2_scene_on_tv(void) { return tv_scene != nil; }
 UIViewController *p2_scene_overlay_vc(void) { return overlay_vc; }
 UIView *p2_scene_overlay_view(void) { return overlay_vc.view; }
+
+void p2_scene_set_setup_orientation_override(BOOL allow_all) {
+    BOOL changed = (g_setup_orientation_override != allow_all);
+    g_setup_orientation_override = allow_all;
+    if (connected) {
+        sync_orientations(connected, changed && !allow_all);
+    }
+}
 
 UIWindow *p2_scene_bootstrap_window(void) {
     if (![NSThread isMainThread] || !connected) return nil;
