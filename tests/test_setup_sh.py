@@ -1,6 +1,7 @@
 """setup.sh without running it: syntax, --help and option errors (all before any check)."""
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -118,6 +119,14 @@ class GameDetectionTests(unittest.TestCase):
             (self.repo / 'config/local.json').write_text(json.dumps(config))
         env = {k: v for k, v in os.environ.items() if not k.startswith('P2_')}
         env['HOME'] = str(self.home)
+        if platform.machine() != 'arm64':
+            # setup.sh --detect only inspects folders; allow running these unit tests on x86_64 macOS CI.
+            shim_dir = self.tmp / 'bin'
+            shim_dir.mkdir(exist_ok=True)
+            uname = shim_dir / 'uname'
+            uname.write_text('#!/bin/sh\nif [ "$1" = "-m" ]; then echo arm64; else exec /usr/bin/uname "$@"; fi\n')
+            uname.chmod(0o755)
+            env['PATH'] = f"{shim_dir}:{env.get('PATH', '')}"
         return subprocess.run(['bash', str(self.repo / 'setup.sh'), '--detect', *args],
                               capture_output=True, text=True, env=env)
 
