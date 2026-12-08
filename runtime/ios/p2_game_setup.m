@@ -309,6 +309,11 @@ static UIButton *make_glass_button(NSString *title,
 @property (nonatomic, strong) UIStackView *outerStack;
 @property (nonatomic, strong) UIStackView *leftCol;
 @property (nonatomic, strong) UIStackView *rightCol;
+@property (nonatomic, strong) NSLayoutConstraint *outerTopC;
+@property (nonatomic, strong) NSLayoutConstraint *outerBottomC;
+@property (nonatomic, strong) NSLayoutConstraint *outerLeadingC;
+@property (nonatomic, strong) NSLayoutConstraint *outerTrailingC;
+@property (nonatomic, strong) NSLayoutConstraint *outerPrefWidthC;
 
 // Left summary & Play CTA
 @property (nonatomic, strong) P2StatusLine *gameRow;
@@ -416,6 +421,7 @@ static UIButton *make_glass_button(NSString *title,
     self.scrollView.translatesAutoresizingMaskIntoConstraints = NO;
     self.scrollView.alwaysBounceVertical = YES;
     self.scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    self.scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     [self.view addSubview:self.scrollView];
 
     UIView *contentWrap = [UIView new];
@@ -439,10 +445,17 @@ static UIButton *make_glass_button(NSString *title,
     [self.outerStack addArrangedSubview:self.leftCol];
     [self.outerStack addArrangedSubview:self.rightCol];
 
+    self.outerTopC = [self.outerStack.topAnchor constraintGreaterThanOrEqualToAnchor:contentWrap.topAnchor constant:24];
+    self.outerBottomC = [self.outerStack.bottomAnchor constraintLessThanOrEqualToAnchor:contentWrap.bottomAnchor constant:-24];
+    self.outerLeadingC = [self.outerStack.leadingAnchor constraintGreaterThanOrEqualToAnchor:contentWrap.leadingAnchor constant:36];
+    self.outerTrailingC = [self.outerStack.trailingAnchor constraintLessThanOrEqualToAnchor:contentWrap.trailingAnchor constant:-36];
+    self.outerPrefWidthC = [self.outerStack.widthAnchor constraintEqualToAnchor:contentWrap.widthAnchor constant:-72];
+    self.outerPrefWidthC.priority = UILayoutPriorityDefaultHigh;
+
     [NSLayoutConstraint activateConstraints:@[
-        [self.scrollView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
-        [self.scrollView.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor],
-        [self.scrollView.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor],
+        [self.scrollView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [self.scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
 
         [contentWrap.topAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor],
@@ -454,15 +467,13 @@ static UIButton *make_glass_button(NSString *title,
 
         [self.outerStack.centerXAnchor constraintEqualToAnchor:contentWrap.centerXAnchor],
         [self.outerStack.centerYAnchor constraintEqualToAnchor:contentWrap.centerYAnchor],
-        [self.outerStack.topAnchor constraintGreaterThanOrEqualToAnchor:contentWrap.topAnchor constant:24],
-        [self.outerStack.bottomAnchor constraintLessThanOrEqualToAnchor:contentWrap.bottomAnchor constant:-24],
-        [self.outerStack.widthAnchor constraintLessThanOrEqualToConstant:780],
-        [self.outerStack.leadingAnchor constraintGreaterThanOrEqualToAnchor:contentWrap.leadingAnchor constant:28],
-        [self.outerStack.trailingAnchor constraintLessThanOrEqualToAnchor:contentWrap.trailingAnchor constant:-28],
+        self.outerTopC,
+        self.outerBottomC,
+        [self.outerStack.widthAnchor constraintLessThanOrEqualToConstant:760],
+        self.outerLeadingC,
+        self.outerTrailingC,
+        self.outerPrefWidthC,
     ]];
-    NSLayoutConstraint *prefW = [self.outerStack.widthAnchor constraintEqualToAnchor:contentWrap.widthAnchor constant:-56];
-    prefW.priority = UILayoutPriorityDefaultHigh;
-    prefW.active = YES;
 
     [self buildLeftColumn];
     [self buildRightColumn];
@@ -478,19 +489,52 @@ static UIButton *make_glass_button(NSString *title,
     }
 }
 
+- (void)viewSafeAreaInsetsDidChange {
+    [super viewSafeAreaInsetsDidChange];
+    [self updateResponsiveLayout:self.view.bounds.size];
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     [self updateResponsiveLayout:self.view.bounds.size];
 }
 
 - (void)updateResponsiveLayout:(CGSize)size {
-    BOOL wide = size.width >= 660.0;
+    BOOL wide = size.width >= 640.0;
     UILayoutConstraintAxis axis = wide ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
     if (self.outerStack.axis != axis) {
         self.outerStack.axis = axis;
         self.outerStack.alignment = wide ? UIStackViewAlignmentCenter : UIStackViewAlignmentFill;
         self.outerStack.distribution = wide ? UIStackViewDistributionFillEqually : UIStackViewDistributionFill;
+        self.outerStack.spacing = wide ? 32.0 : 24.0;
     }
+
+    // Keep horizontal margins symmetric so asymmetric hardware safe areas
+    // (such as a corner camera cutout or landscape Dynamic Island) never shove
+    // the layout toward one side of the display.
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+    CGFloat maxSideSafe = MAX(safe.left, safe.right);
+    CGFloat hMargin;
+    if (!wide) {
+        hMargin = MAX(22.0, MIN(maxSideSafe, 32.0));
+    } else if (size.height >= 435.0) {
+        // Tall landscape displays (e.g. unfolded Duo, iPad): any camera dot sits
+        // in the top corner above the vertically-centered columns, so use clean
+        // balanced margins rather than the full hardware corner inset.
+        hMargin = 36.0;
+    } else {
+        // Standard landscape iPhones where the Dynamic Island sits mid-edge.
+        hMargin = MAX(32.0, MIN(maxSideSafe, 56.0));
+    }
+
+    CGFloat topMargin = MAX(20.0, wide ? safe.top : (safe.top + 8.0));
+    CGFloat bottomMargin = MAX(20.0, safe.bottom + 4.0);
+
+    self.outerLeadingC.constant = hMargin;
+    self.outerTrailingC.constant = -hMargin;
+    self.outerPrefWidthC.constant = -(hMargin * 2.0);
+    self.outerTopC.constant = topMargin;
+    self.outerBottomC.constant = -bottomMargin;
 }
 
 // ---- Left Column: Clean Title, Honest Subtitle, Status, Liquid Glass Play ----
