@@ -152,7 +152,7 @@ RT_CHECK(ios_steam_qr_auth_encode) {
     int saw_device_name = 0, saw_platform = 0, saw_details = 0;
     while (p2_pb_next(&r, &f)) {
         if (f.field == 1 && f.wire == 2 && f.len > 0) saw_device_name = 1;
-        else if (f.field == 2 && f.wire == 0 && f.varint == 2) saw_platform = 1;
+        else if (f.field == 2 && f.wire == 0 && f.varint == 1) saw_platform = 1;
         else if (f.field == 3 && f.wire == 2 && f.len > 0) saw_details = 1;
     }
     assert(saw_device_name && saw_platform && saw_details);

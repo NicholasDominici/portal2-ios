@@ -38,6 +38,11 @@ extern uint32_t lzma_alone_decoder(p2_lzma_stream *strm, uint64_t memlimit);
 extern uint32_t lzma_code(p2_lzma_stream *strm, uint32_t action);
 extern void lzma_end(p2_lzma_stream *strm);
 
+#if defined(RT_D3D9METAL_STATIC) || defined(P2_HAVE_ZSTD)
+extern size_t ZSTD_decompress(void *dst, size_t dstCapacity, const void *src, size_t compressedSize);
+extern unsigned ZSTD_isError(size_t code);
+#endif
+
 enum {
     P2_LZMA_OK = 0,
     P2_LZMA_STREAM_END = 1,
@@ -383,7 +388,7 @@ int p2_steam_encode_begin_auth_credentials(const char *account_name,
     P2PbBuf dev;
     p2_pb_init(&dev);
     p2_pb_field_string(&dev, 1, "Portal 2 iOS");
-    p2_pb_field_varint(&dev, 2, 2);   // k_EAuthTokenPlatformType_MobileApp
+    p2_pb_field_varint(&dev, 2, 1);   // k_EAuthTokenPlatformType_SteamClient
     p2_pb_field_varint(&dev, 3, 20);  // EOSType
 
     p2_pb_field_string(out, 1, "Portal 2 iOS"); // device_friendly_name (deprecated compat)
@@ -391,9 +396,9 @@ int p2_steam_encode_begin_auth_credentials(const char *account_name,
     p2_pb_field_string(out, 3, encrypted_password_b64);
     p2_pb_field_varint(out, 4, encryption_timestamp);
     p2_pb_field_varint(out, 5, 1);    // remember_login = true
-    p2_pb_field_varint(out, 6, 2);    // platform_type = MobileApp
+    p2_pb_field_varint(out, 6, 1);    // platform_type = k_EAuthTokenPlatformType_SteamClient
     p2_pb_field_varint(out, 7, 1);    // persistence = k_ESessionPersistence_Persistent
-    p2_pb_field_string(out, 8, "Mobile");
+    p2_pb_field_string(out, 8, "Client");
     p2_pb_field_bytes(out, 9, dev.data, dev.len);
     p2_pb_free(&dev);
     return out->oom ? -1 : 0;
@@ -403,13 +408,13 @@ int p2_steam_encode_begin_auth_qr(P2PbBuf *out) {
     P2PbBuf dev;
     p2_pb_init(&dev);
     p2_pb_field_string(&dev, 1, "Portal 2 iOS");
-    p2_pb_field_varint(&dev, 2, 2);   // k_EAuthTokenPlatformType_MobileApp
+    p2_pb_field_varint(&dev, 2, 1);   // k_EAuthTokenPlatformType_SteamClient
     p2_pb_field_varint(&dev, 3, 20);  // EOSType
 
     p2_pb_field_string(out, 1, "Portal 2 iOS");
-    p2_pb_field_varint(out, 2, 2);    // platform_type = MobileApp
+    p2_pb_field_varint(out, 2, 1);    // platform_type = k_EAuthTokenPlatformType_SteamClient
     p2_pb_field_bytes(out, 3, dev.data, dev.len);
-    p2_pb_field_string(out, 4, "Mobile");
+    p2_pb_field_string(out, 4, "Client");
     p2_pb_free(&dev);
     return out->oom ? -1 : 0;
 }
@@ -630,6 +635,53 @@ static int decompress_vzip(const uint8_t *in, size_t in_len, uint32_t expected_h
     return 0;
 }
 
+#if defined(RT_D3D9METAL_STATIC) || defined(P2_HAVE_ZSTD)
+static int decompress_vzstd(const uint8_t *in, size_t in_len, uint32_t expected_hint,
+                            uint8_t **out_buf, size_t *out_len) {
+    // VZstd (SteamKit2 VZstdUtil):
+    //   Header (8B): 'V','S','Z','a' (4B) + crc32 (4B)
+    //   Payload: standard Zstandard frame
+    //   Footer (15B): crc32 (4B) + sizeDecompressed (4B) + reserved (4B) + 'z','s','v' (3B)
+    if (in_len < 23 || in[0] != 'V' || in[1] != 'S' || in[2] != 'Z' || in[3] != 'a') return -1;
+    if (in[in_len - 3] != 'z' || in[in_len - 2] != 's' || in[in_len - 1] != 'v') return -1;
+    uint32_t footer_crc = rd32le(in + in_len - 15);
+    uint32_t uncomp_sz = rd32le(in + in_len - 11);
+    if (uncomp_sz == 0) uncomp_sz = expected_hint;
+    if (uncomp_sz > 64u * 1024u * 1024u) return -1;
+
+    uint8_t *out = malloc(uncomp_sz ? uncomp_sz : 1);
+    if (!out) return -1;
+    size_t produced = ZSTD_decompress(out, uncomp_sz, in + 8, in_len - 23);
+    if (ZSTD_isError(produced)) {
+        free(out);
+        return -1;
+    }
+    uint32_t calc_crc = (uint32_t)crc32(0, out, (uInt)produced);
+    if (footer_crc != 0 && calc_crc != footer_crc) {
+        free(out);
+        return -1;
+    }
+    *out_buf = out;
+    *out_len = produced;
+    return 0;
+}
+
+static int decompress_raw_zstd(const uint8_t *in, size_t in_len, uint32_t expected_hint,
+                               uint8_t **out_buf, size_t *out_len) {
+    if (!expected_hint || expected_hint > 64u * 1024u * 1024u) return -1;
+    uint8_t *out = malloc(expected_hint);
+    if (!out) return -1;
+    size_t produced = ZSTD_decompress(out, expected_hint, in, in_len);
+    if (ZSTD_isError(produced)) {
+        free(out);
+        return -1;
+    }
+    *out_buf = out;
+    *out_len = produced;
+    return 0;
+}
+#endif
+
 int p2_steam_decompress_chunk(const uint8_t *in, size_t in_len,
                               uint32_t expected_uncompressed,
                               uint8_t **out_buf, size_t *out_len) {
@@ -639,6 +691,23 @@ int p2_steam_decompress_chunk(const uint8_t *in, size_t in_len,
     }
     if (in[0] == 'V' && in[1] == 'Z') {
         return decompress_vzip(in, in_len, expected_uncompressed, out_buf, out_len);
+    }
+#if defined(RT_D3D9METAL_STATIC) || defined(P2_HAVE_ZSTD)
+    if (in[0] == 'V' && in[1] == 'S' && in[2] == 'Z' && in[3] == 'a') {
+        return decompress_vzstd(in, in_len, expected_uncompressed, out_buf, out_len);
+    }
+    if (in[0] == 0x28 && in[1] == 0xB5 && in[2] == 0x2F && in[3] == 0xFD) {
+        return decompress_raw_zstd(in, in_len, expected_uncompressed, out_buf, out_len);
+    }
+#endif
+    // Fallback for small uncompressed chunks stored verbatim
+    if (expected_uncompressed > 0 && in_len == expected_uncompressed) {
+        uint8_t *out = malloc(in_len);
+        if (!out) return -1;
+        memcpy(out, in, in_len);
+        *out_buf = out;
+        *out_len = in_len;
+        return 0;
     }
     return -1;
 }

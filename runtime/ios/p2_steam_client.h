@@ -18,12 +18,23 @@ typedef NS_ENUM(NSInteger, P2SteamGuardMode) {
 @property (nonatomic, copy) NSString *detailMessage;
 @end
 
+typedef NS_ENUM(NSInteger, P2SteamDownloadPhase) {
+    P2SteamDownloadPhaseConnecting = 0,
+    P2SteamDownloadPhaseGame = 1,
+    P2SteamDownloadPhaseLinux = 2,
+    P2SteamDownloadPhasePrep = 3,
+};
+
 @interface P2SteamDownloadProgress : NSObject
+@property (nonatomic, assign) P2SteamDownloadPhase phase;
 @property (nonatomic, copy) NSString *stage;           // e.g. "Connecting to Steam...", "Downloading Portal 2...", "Preparing Linux modules..."
 @property (nonatomic, copy) NSString *detail;          // current file or depot info
-@property (nonatomic, assign) double fraction;         // 0.0 .. 1.0
+@property (nonatomic, assign) double fraction;         // 0.0 .. 1.0 overall
+@property (nonatomic, assign) double phaseFraction;    // 0.0 .. 1.0 for active item (Game or Linux)
 @property (nonatomic, assign) uint64_t bytesDone;
 @property (nonatomic, assign) uint64_t bytesTotal;
+@property (nonatomic, assign) uint64_t phaseBytesDone;
+@property (nonatomic, assign) uint64_t phaseBytesTotal;
 @property (nonatomic, assign) double bytesPerSecond;
 @end
 
@@ -59,8 +70,15 @@ typedef NS_ENUM(NSInteger, P2SteamGuardMode) {
                           progress:(void (^)(P2SteamDownloadProgress *progress))progressBlock
                         completion:(void (^)(NSError *_Nullable error))completion;
 
-// Cancels any in-flight authentication, WebSocket, or CDN download tasks cleanly.
+// Wakes an active PollAuthSessionStatus loop immediately (e.g. on foreground return).
+- (void)wakeAuthPoll;
+
+// Cancels any in-flight authentication, WebSocket, or CDN download tasks cleanly
+// while preserving an already-authenticated session for retry.
 - (void)cancel;
+
+// Signs out and clears the in-memory Steam session token.
+- (void)signOut;
 
 @end
 

@@ -7,6 +7,31 @@ Native Apple Silicon static recompilation of **Portal 2** (plus Half-Life 2, Por
 
 It is not an emulator: the Linux x86 binaries are statically lifted to C and compiled directly to native ARM64 machine code with Direct3D 9 translated to Metal (`libd3d9metal`). **No JIT, jailbreak, or Mac build is required.**
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="58%">
+      <img src="docs/images/setup-steam.jpg" alt="Liquid Glass Steam Setup (Landscape)" /><br />
+      <sub><b>Liquid Glass Setup (Landscape)</b> — In-app Steam login & Files import</sub>
+    </td>
+    <td align="center" width="42%">
+      <img src="docs/images/setup-portrait.jpg" alt="Liquid Glass Steam Setup (Portrait)" /><br />
+      <sub><b>Portrait Setup</b> — AutoFill sign-in & live status rows</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="58%">
+      <img src="docs/images/gameplay-savestates.jpg" alt="Portal 2 Aperture Touch Controls and Save States Dock" /><br />
+      <sub><b>Aperture Touch Gamepad & Floating Save States</b> — 8 screenshot slots</sub>
+    </td>
+    <td align="center" width="42%">
+      <img src="docs/images/duo-ds-mode.jpg" alt="iPhone Duo DS Mode Split-Screen" /><br />
+      <sub><b>iPhone Duo DS Mode</b> — Upper gameplay screen, lower Aperture deck</sub>
+    </td>
+  </tr>
+</table>
+
 ## Quick Install (iPhone, iPad, & iPhone Duo)
 
 ### Step 1: Download & sideload the IPA
@@ -20,13 +45,13 @@ It is not an emulator: the Linux x86 binaries are statically lifted to C and com
 
 Open **Portal 2** on your device to launch the built-in Liquid Glass setup screen (also available anytime under **Settings → Game Data & Steam Import**).
 
-#### Option A: Sign in with Steam (Easiest — One Tap, Automatic Download)
+#### Option A: Sign in with Steam (Easiest — Automatic Download)
 
-1. Tap **Open Steam App** (or scan the on-screen QR code with the **Steam Mobile App**) — no password typing required. *(Prefer a password? Tap **Use username & password** and confirm with Steam Guard.)*
-2. Portal 2 verifies ownership in your Steam library and automatically downloads **both Portal 2 and its Steam Linux build (`depot 661`)** straight from Steam with automatic resume — no PC, Mac, or manual `download_depot` command needed.
-3. Once finished, Portal 2 prepares its runtime modules on-device in under a second and unlocks **Play**.
+1. Enter your **Steam username** and **password** (supports 1-tap iOS **Passwords / Face ID AutoFill**) and tap **Sign in** — or tap **Scan QR code from another device** to approve with the Steam Mobile App on a second phone/tablet.
+2. Approve the **Steam Guard** notification in the Steam Mobile App (or enter your 5-character Authenticator / Email code).
+3. The login card collapses to **`Logged in as: <account>`** and automatically downloads **both Portal 2 and its Steam Linux build (`depot 661`)** straight from Steam with live per-item progress (and automatic SHA-1 resume), prepares the runtime modules on-device in under a second, and unlocks **Play**.
 
-*(Nothing is stored on external servers — sign-in talks directly to Steam using Steam's QR auth or RSA-encrypted credentials.)*
+*(Nothing is stored on external servers — sign-in talks directly to Steam using RSA-encrypted credentials or Steam's QR auth.)*
 
 #### Option B: Import from Files (Using Your Steam Linux Build)
 
@@ -47,7 +72,7 @@ Already have Portal 2 on a PC, Mac, Linux machine, or Steam Deck? Grab the game 
 ## What's included
 
 - **In-App Steam Downloader & Files Importer**:
-  - Native iOS Liquid Glass setup screen with one-tap **Open Steam App** / QR code sign-in (plus username/password + Steam Guard fallback) that verifies Portal 2 ownership and automatically downloads both Portal 2 and its Steam Linux build (`depot 661`) with concurrent CDN chunks and SHA-1 resume.
+  - Native iOS Liquid Glass setup screen (portrait & landscape) with iOS Passwords AutoFill sign-in, Steam Guard push/code approval, second-device QR sign-in, collapsed `Logged in as:` progress view, Zstd/LZMA/ZIP chunk decompression, and automatic SHA-1 resume for both Portal 2 and its Steam Linux build (`depot 661`).
   - Import any Portal 2 game folder, `depot_661` Linux build, or combined Linux/Steam Deck install from the iOS Files app (`UIDocumentPickerViewController`), with automatic on-device ELF module preparation (`p2_elfprep`) — no Mac required.
 - **Native ARM64 + Metal rendering (`libd3d9metal`)**:
   - Static x86 → C → ARM64 recompilation with native Direct3D 9 on Metal (`mtld3d`), iOS-tuned memory caps, 60/120 Hz frame pacing, MetalFX upscaling, optional Apple Metal Performance HUD, and OpenGL ES 3 fallback (`gl4es`).

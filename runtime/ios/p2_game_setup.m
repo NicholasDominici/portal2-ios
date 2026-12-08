@@ -246,9 +246,12 @@ static UIButton *make_glass_button(NSString *title,
 
 @interface P2StatusLine : UIView
 @property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UILabel *titleLbl;
 @property (nonatomic, strong) UILabel *stateLbl;
+@property (nonatomic, strong) UIProgressView *bar;
 - (void)setReady:(BOOL)ready stateText:(NSString *)text;
+- (void)setActiveWithText:(NSString *)text progress:(float)progress;
 @end
 
 @implementation P2StatusLine
@@ -256,39 +259,71 @@ static UIButton *make_glass_button(NSString *title,
     self = [super initWithFrame:CGRectZero];
     if (self) {
         self.translatesAutoresizingMaskIntoConstraints = NO;
+
+        UIView *badgeSlot = [UIView new];
+        badgeSlot.translatesAutoresizingMaskIntoConstraints = NO;
         _iconView = [UIImageView new];
         _iconView.translatesAutoresizingMaskIntoConstraints = NO;
         _iconView.contentMode = UIViewContentModeScaleAspectFit;
 
+        _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        _spinner.translatesAutoresizingMaskIntoConstraints = NO;
+        _spinner.color = UIColor.systemBlueColor;
+        _spinner.transform = CGAffineTransformMakeScale(0.75, 0.75);
+        _spinner.hidesWhenStopped = YES;
+
+        [badgeSlot addSubview:_iconView];
+        [badgeSlot addSubview:_spinner];
+
         _titleLbl = [UILabel new];
         _titleLbl.text = title;
         _titleLbl.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
-        _titleLbl.textColor = [UIColor colorWithWhite:0.90 alpha:1.0];
+        _titleLbl.textColor = [UIColor colorWithWhite:0.92 alpha:1.0];
 
         _stateLbl = [UILabel new];
-        _stateLbl.font = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
+        _stateLbl.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightRegular];
         _stateLbl.textAlignment = NSTextAlignmentRight;
+        _stateLbl.lineBreakMode = NSLineBreakByTruncatingTail;
         [_stateLbl setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [_stateLbl setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 
-        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_iconView, _titleLbl, _stateLbl]];
-        row.translatesAutoresizingMaskIntoConstraints = NO;
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[badgeSlot, _titleLbl, _stateLbl]];
         row.axis = UILayoutConstraintAxisHorizontal;
         row.alignment = UIStackViewAlignmentCenter;
         row.spacing = 8;
-        [self addSubview:row];
+
+        _bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+        _bar.progressTintColor = UIColor.systemBlueColor;
+        _bar.trackTintColor = [UIColor colorWithWhite:1.0 alpha:0.12];
+        _bar.hidden = YES;
+
+        UIStackView *outer = [[UIStackView alloc] initWithArrangedSubviews:@[row, _bar]];
+        outer.translatesAutoresizingMaskIntoConstraints = NO;
+        outer.axis = UILayoutConstraintAxisVertical;
+        outer.spacing = 6;
+        [self addSubview:outer];
         [NSLayoutConstraint activateConstraints:@[
+            [badgeSlot.widthAnchor constraintEqualToConstant:18],
+            [badgeSlot.heightAnchor constraintEqualToConstant:18],
+            [_iconView.centerXAnchor constraintEqualToAnchor:badgeSlot.centerXAnchor],
+            [_iconView.centerYAnchor constraintEqualToAnchor:badgeSlot.centerYAnchor],
             [_iconView.widthAnchor constraintEqualToConstant:16],
             [_iconView.heightAnchor constraintEqualToConstant:16],
-            [row.topAnchor constraintEqualToAnchor:self.topAnchor constant:2],
-            [row.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-2],
-            [row.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
-            [row.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+            [_spinner.centerXAnchor constraintEqualToAnchor:badgeSlot.centerXAnchor],
+            [_spinner.centerYAnchor constraintEqualToAnchor:badgeSlot.centerYAnchor],
+            [outer.topAnchor constraintEqualToAnchor:self.topAnchor constant:3],
+            [outer.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-3],
+            [outer.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+            [outer.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
         ]];
         [self setReady:NO stateText:@"Not installed"];
     }
     return self;
 }
 - (void)setReady:(BOOL)ready stateText:(NSString *)text {
+    [self.spinner stopAnimating];
+    self.iconView.hidden = NO;
+    self.bar.hidden = YES;
     self.stateLbl.text = text;
     if (ready) {
         self.iconView.image = [UIImage systemImageNamed:@"checkmark.circle.fill"];
@@ -298,6 +333,18 @@ static UIButton *make_glass_button(NSString *title,
         self.iconView.image = [UIImage systemImageNamed:@"circle"];
         self.iconView.tintColor = [UIColor colorWithWhite:1.0 alpha:0.35];
         self.stateLbl.textColor = [UIColor colorWithWhite:1.0 alpha:0.50];
+    }
+}
+- (void)setActiveWithText:(NSString *)text progress:(float)progress {
+    self.iconView.hidden = YES;
+    [self.spinner startAnimating];
+    self.stateLbl.text = text;
+    self.stateLbl.textColor = UIColor.systemBlueColor;
+    if (progress >= 0.0f) {
+        self.bar.hidden = NO;
+        self.bar.progress = fminf(fmaxf(progress, 0.0f), 1.0f);
+    } else {
+        self.bar.hidden = YES;
     }
 }
 @end
@@ -318,11 +365,16 @@ static UIButton *make_glass_button(NSString *title,
 @property (nonatomic, assign) BOOL busy;
 @property (nonatomic, assign) BOOL usePasswordAuth;
 @property (nonatomic, assign) BOOL qrActive;
+@property (nonatomic, assign) BOOL pollingAuth;
 
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) UIStackView *outerStack;
 @property (nonatomic, strong) UIStackView *leftCol;
+@property (nonatomic, strong) UIStackView *headerCol;
+@property (nonatomic, strong) UIView *leftDivider;
+@property (nonatomic, strong) UIStackView *statusCol;
 @property (nonatomic, strong) UIStackView *rightCol;
+@property (nonatomic, assign) NSInteger appliedLayoutMode; // 0=unset, 1=portrait, 2=landscape
 @property (nonatomic, strong) NSLayoutConstraint *outerTopC;
 @property (nonatomic, strong) NSLayoutConstraint *outerBottomC;
 @property (nonatomic, strong) NSLayoutConstraint *outerLeadingC;
@@ -334,6 +386,14 @@ static UIButton *make_glass_button(NSString *title,
 @property (nonatomic, strong) P2StatusLine *linuxRow;
 @property (nonatomic, strong) UIButton *launchBtn;
 
+// Auth card vs collapsed "Logged in as:" glass bar
+@property (nonatomic, strong) UIVisualEffectView *authCard;
+@property (nonatomic, strong) UIVisualEffectView *signedInCard;
+@property (nonatomic, strong) UILabel *signedInLbl;
+@property (nonatomic, strong) UIButton *signedInActionBtn;
+@property (nonatomic, strong) UIButton *retryDownloadBtn;
+@property (nonatomic, assign) BOOL downloadingFromSteam;
+
 // Segmented switcher (Steam | Files)
 @property (nonatomic, strong) UISegmentedControl *sourceSeg;
 @property (nonatomic, strong) UIView *steamPane;
@@ -344,7 +404,6 @@ static UIButton *make_glass_button(NSString *title,
 @property (nonatomic, strong) UIView *qrFrameView;
 @property (nonatomic, strong) UIImageView *qrImageView;
 @property (nonatomic, strong) UIActivityIndicatorView *qrSpinner;
-@property (nonatomic, strong) UIButton *openSteamAppBtn;
 @property (nonatomic, strong) UIButton *switchToPasswordBtn;
 
 // Password sign-in pane
@@ -372,6 +431,7 @@ static UIButton *make_glass_button(NSString *title,
 
 // Status / error message
 @property (nonatomic, strong) UILabel *messageLbl;
+@property (nonatomic, weak, nullable) UITextField *activeField;
 
 // Files Importer controls
 @property (nonatomic, strong) UIButton *importBtn;
@@ -452,12 +512,17 @@ static UIButton *make_glass_button(NSString *title,
     self.leftCol.axis = UILayoutConstraintAxisVertical;
     self.leftCol.spacing = 16;
 
+    self.headerCol = [UIStackView new];
+    self.headerCol.axis = UILayoutConstraintAxisVertical;
+    self.headerCol.spacing = 8;
+
+    self.statusCol = [UIStackView new];
+    self.statusCol.axis = UILayoutConstraintAxisVertical;
+    self.statusCol.spacing = 12;
+
     self.rightCol = [UIStackView new];
     self.rightCol.axis = UILayoutConstraintAxisVertical;
     self.rightCol.spacing = 12;
-
-    [self.outerStack addArrangedSubview:self.leftCol];
-    [self.outerStack addArrangedSubview:self.rightCol];
 
     self.outerTopC = [self.outerStack.topAnchor constraintGreaterThanOrEqualToAnchor:contentWrap.topAnchor constant:24];
     self.outerBottomC = [self.outerStack.bottomAnchor constraintLessThanOrEqualToAnchor:contentWrap.bottomAnchor constant:-24];
@@ -495,11 +560,68 @@ static UIButton *make_glass_button(NSString *title,
         self.outerPrefWidthC,
     ]];
 
+    self.usePasswordAuth = YES;
     [self buildLeftColumn];
     [self buildRightColumn];
     [self updateResponsiveLayout:self.view.bounds.size];
     [self refreshStatusAndAutoPrep:YES];
-    [self startQRAuthSession];
+
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(appDidBecomeActive)
+                                               name:UIApplicationDidBecomeActiveNotification
+                                             object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(keyboardWillChangeFrame:)
+                                               name:UIKeyboardWillChangeFrameNotification
+                                             object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(keyboardWillHide:)
+                                               name:UIKeyboardWillHideNotification
+                                             object:nil];
+}
+
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)scrollActiveFieldIntoView:(BOOL)animated {
+    UITextField *tf = self.activeField;
+    if (!tf) return;
+    CGRect rect = [tf convertRect:tf.bounds toView:self.scrollView];
+    // Include extra headroom below the field so the Sign in / Verify button stays visible above the keyboard
+    rect.size.height += 84.0;
+    [self.scrollView scrollRectToVisible:rect animated:animated];
+}
+
+- (void)keyboardWillChangeFrame:(NSNotification *)note {
+    NSDictionary *info = note.userInfo;
+    CGRect endScreen = [info[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    CGRect endInView = [self.view convertRect:endScreen fromView:nil];
+    CGRect overlap = CGRectIntersection(self.scrollView.frame, endInView);
+    CGFloat kbH = CGRectIsNull(overlap) ? 0.0 : overlap.size.height;
+    double dur = [info[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+    UIEdgeInsets insets = UIEdgeInsetsMake(0, 0, kbH + (kbH > 0 ? 16.0 : 0.0), 0);
+    [UIView animateWithDuration:dur > 0 ? dur : 0.25 animations:^{
+        self.scrollView.contentInset = insets;
+        self.scrollView.verticalScrollIndicatorInsets = insets;
+        if (kbH > 0) [self scrollActiveFieldIntoView:NO];
+    }];
+}
+
+- (void)keyboardWillHide:(NSNotification *)note {
+    double dur = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+    [UIView animateWithDuration:dur > 0 ? dur : 0.25 animations:^{
+        self.scrollView.contentInset = UIEdgeInsetsZero;
+        self.scrollView.verticalScrollIndicatorInsets = UIEdgeInsetsZero;
+    }];
+}
+
+- (void)appDidBecomeActive {
+    // Returning from the Steam Mobile App: wake PollAuthSessionStatus immediately!
+    [self.steamClient wakeAuthPoll];
+    if (!self.usePasswordAuth && !self.qrActive && !self.busy && self.sourceSeg.selectedSegmentIndex == 0 && !self.steamClient.isAuthenticated) {
+        [self startQRAuthSession];
+    }
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
@@ -547,13 +669,41 @@ static UIButton *make_glass_button(NSString *title,
 
 - (void)updateResponsiveLayout:(CGSize)size {
     BOOL wide = size.width >= 640.0;
-    UILayoutConstraintAxis axis = wide ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
-    if (self.outerStack.axis != axis) {
-        self.outerStack.axis = axis;
-        self.outerStack.alignment = wide ? UIStackViewAlignmentCenter : UIStackViewAlignmentFill;
-        self.outerStack.distribution = wide ? UIStackViewDistributionFillEqually : UIStackViewDistributionFill;
-        self.outerStack.spacing = wide ? 32.0 : 20.0;
-        self.leftCol.spacing = wide ? 16.0 : 12.0;
+    NSInteger mode = wide ? 2 : 1;
+    if (self.appliedLayoutMode != mode) {
+        self.appliedLayoutMode = mode;
+        for (UIView *v in [self.outerStack.arrangedSubviews copy]) {
+            [self.outerStack removeArrangedSubview:v];
+            [v removeFromSuperview];
+        }
+        for (UIView *v in [self.leftCol.arrangedSubviews copy]) {
+            [self.leftCol removeArrangedSubview:v];
+            [v removeFromSuperview];
+        }
+        if (wide) {
+            self.leftDivider.hidden = NO;
+            [self.leftCol addArrangedSubview:self.headerCol];
+            [self.leftCol addArrangedSubview:self.leftDivider];
+            [self.leftCol addArrangedSubview:self.statusCol];
+            [self.outerStack addArrangedSubview:self.leftCol];
+            [self.outerStack addArrangedSubview:self.rightCol];
+            self.outerStack.axis = UILayoutConstraintAxisHorizontal;
+            self.outerStack.alignment = UIStackViewAlignmentCenter;
+            self.outerStack.distribution = UIStackViewDistributionFillEqually;
+            self.outerStack.spacing = 32.0;
+        } else {
+            self.leftDivider.hidden = YES;
+            // Portrait: clean Portal 2 header up top (clearing corner camera dot),
+            // Steam / Files Liquid Glass card right above, and Portal 2 + Linux
+            // runtime status + Play button anchored at the bottom.
+            [self.outerStack addArrangedSubview:self.headerCol];
+            [self.outerStack addArrangedSubview:self.rightCol];
+            [self.outerStack addArrangedSubview:self.statusCol];
+            self.outerStack.axis = UILayoutConstraintAxisVertical;
+            self.outerStack.alignment = UIStackViewAlignmentFill;
+            self.outerStack.distribution = UIStackViewDistributionFill;
+            self.outerStack.spacing = 18.0;
+        }
     }
 
     // Keep horizontal margins symmetric so asymmetric hardware safe areas
@@ -591,35 +741,78 @@ static UIButton *make_glass_button(NSString *title,
     titleLbl.text = self.appName.length ? self.appName : @"Portal 2";
     titleLbl.font = [UIFont systemFontOfSize:32 weight:UIFontWeightBold];
     titleLbl.textColor = UIColor.whiteColor;
-    [self.leftCol addArrangedSubview:titleLbl];
+    [self.headerCol addArrangedSubview:titleLbl];
 
     UILabel *lead = [UILabel new];
-    lead.text = @"Sign in to your Steam account to download Portal 2 and its Linux build automatically, or import files from your device.";
+    lead.text = @"Sign in with Steam to download Portal 2 and its Linux build, or import files from your device.";
     lead.font = [UIFont systemFontOfSize:14 weight:UIFontWeightRegular];
     lead.textColor = [UIColor colorWithWhite:1.0 alpha:0.68];
     lead.numberOfLines = 0;
-    [self.leftCol addArrangedSubview:lead];
+    [self.headerCol addArrangedSubview:lead];
 
-    UIView *div = [UIView new];
-    div.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
-    [div.heightAnchor constraintEqualToConstant:1].active = YES;
-    [self.leftCol addArrangedSubview:div];
+    self.leftDivider = [UIView new];
+    self.leftDivider.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
+    [self.leftDivider.heightAnchor constraintEqualToConstant:1].active = YES;
 
     self.gameRow = [[P2StatusLine alloc] initWithTitle:@"Portal 2"];
     self.linuxRow = [[P2StatusLine alloc] initWithTitle:@"Linux runtime"];
     UIStackView *checks = [[UIStackView alloc] initWithArrangedSubviews:@[self.gameRow, self.linuxRow]];
     checks.axis = UILayoutConstraintAxisVertical;
     checks.spacing = 6;
-    [self.leftCol addArrangedSubview:checks];
+    [self.statusCol addArrangedSubview:checks];
 
     self.launchBtn = make_glass_button(@"Play", @"play.fill", YES, UIColor.systemGreenColor, self, @selector(launchTapped));
-    [self.leftCol addArrangedSubview:self.launchBtn];
+    [self.statusCol addArrangedSubview:self.launchBtn];
 }
 
 // ---- Right Column: Native Liquid Glass Card (Steam QR / Password | Files) ----
 
 - (void)buildRightColumn {
+    // --- Collapsed "Logged in as:" Liquid Glass card (shown once authenticated) ---
+    self.signedInCard = make_glass_card(20);
+    self.signedInCard.hidden = YES;
+    UIStackView *siOuter = [UIStackView new];
+    siOuter.translatesAutoresizingMaskIntoConstraints = NO;
+    siOuter.axis = UILayoutConstraintAxisVertical;
+    siOuter.spacing = 12;
+    [self.signedInCard.contentView addSubview:siOuter];
+    [NSLayoutConstraint activateConstraints:@[
+        [siOuter.topAnchor constraintEqualToAnchor:self.signedInCard.contentView.topAnchor constant:14],
+        [siOuter.leadingAnchor constraintEqualToAnchor:self.signedInCard.contentView.leadingAnchor constant:16],
+        [siOuter.trailingAnchor constraintEqualToAnchor:self.signedInCard.contentView.trailingAnchor constant:-16],
+        [siOuter.bottomAnchor constraintEqualToAnchor:self.signedInCard.contentView.bottomAnchor constant:-14],
+    ]];
+
+    UIImageView *siIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark.circle.fill"]];
+    siIcon.tintColor = UIColor.systemGreenColor;
+    siIcon.contentMode = UIViewContentModeScaleAspectFit;
+    siIcon.translatesAutoresizingMaskIntoConstraints = NO;
+    [siIcon.widthAnchor constraintEqualToConstant:18].active = YES;
+    [siIcon.heightAnchor constraintEqualToConstant:18].active = YES;
+
+    self.signedInLbl = [UILabel new];
+    self.signedInLbl.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    self.signedInLbl.textColor = UIColor.whiteColor;
+    self.signedInLbl.lineBreakMode = NSLineBreakByTruncatingTail;
+
+    self.signedInActionBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.signedInActionBtn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    [self.signedInActionBtn setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [self.signedInActionBtn addTarget:self action:@selector(signedInActionTapped) forControlEvents:UIControlEventTouchUpInside];
+
+    UIStackView *siRow = [[UIStackView alloc] initWithArrangedSubviews:@[siIcon, self.signedInLbl, self.signedInActionBtn]];
+    siRow.axis = UILayoutConstraintAxisHorizontal;
+    siRow.alignment = UIStackViewAlignmentCenter;
+    siRow.spacing = 10;
+    [siOuter addArrangedSubview:siRow];
+
+    self.retryDownloadBtn = make_glass_button(@"Resume Download", @"arrow.clockwise", YES, UIColor.systemBlueColor, self, @selector(startSteamDownload));
+    self.retryDownloadBtn.hidden = YES;
+    [siOuter addArrangedSubview:self.retryDownloadBtn];
+    [self.rightCol addArrangedSubview:self.signedInCard];
+
     UIVisualEffectView *glassCard = make_glass_card(26);
+    self.authCard = glassCard;
     UIStackView *ps = [UIStackView new];
     ps.translatesAutoresizingMaskIntoConstraints = NO;
     ps.axis = UILayoutConstraintAxisVertical;
@@ -651,8 +844,9 @@ static UIButton *make_glass_button(NSString *title,
         [sp.bottomAnchor constraintEqualToAnchor:self.steamPane.bottomAnchor],
     ]];
 
-    // 1. Passwordless QR / Approve in Steam App section
+    // 1. Secondary QR code section (for scanning with Steam Mobile App on a second device)
     self.qrSection = [UIView new];
+    self.qrSection.hidden = YES;
     UIStackView *qs = [UIStackView new];
     qs.translatesAutoresizingMaskIntoConstraints = NO;
     qs.axis = UILayoutConstraintAxisVertical;
@@ -671,8 +865,8 @@ static UIButton *make_glass_button(NSString *title,
     self.qrFrameView.backgroundColor = UIColor.whiteColor;
     self.qrFrameView.layer.cornerRadius = 16;
     self.qrFrameView.layer.cornerCurve = kCACornerCurveContinuous;
-    [self.qrFrameView.widthAnchor constraintEqualToConstant:156].active = YES;
-    [self.qrFrameView.heightAnchor constraintEqualToConstant:156].active = YES;
+    [self.qrFrameView.widthAnchor constraintEqualToConstant:168].active = YES;
+    [self.qrFrameView.heightAnchor constraintEqualToConstant:168].active = YES;
 
     self.qrImageView = [UIImageView new];
     self.qrImageView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -696,16 +890,12 @@ static UIButton *make_glass_button(NSString *title,
     [qs addArrangedSubview:self.qrFrameView];
 
     UILabel *qrCaption = [UILabel new];
-    qrCaption.text = @"Scan with the Steam app, or approve directly on this device.";
+    qrCaption.text = @"Scan with the Steam Mobile App on another device to approve sign-in.";
     qrCaption.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
     qrCaption.textColor = [UIColor colorWithWhite:1.0 alpha:0.65];
     qrCaption.textAlignment = NSTextAlignmentCenter;
     qrCaption.numberOfLines = 0;
     [qs addArrangedSubview:qrCaption];
-
-    self.openSteamAppBtn = make_glass_button(@"Open Steam App", @"arrow.up.forward.app", YES, UIColor.systemBlueColor, self, @selector(openSteamAppTapped));
-    [qs addArrangedSubview:self.openSteamAppBtn];
-    [self.openSteamAppBtn.widthAnchor constraintEqualToAnchor:qs.widthAnchor].active = YES;
 
     self.switchToPasswordBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.switchToPasswordBtn setTitle:@"Use username & password" forState:UIControlStateNormal];
@@ -715,9 +905,9 @@ static UIButton *make_glass_button(NSString *title,
     [qs addArrangedSubview:self.switchToPasswordBtn];
     [sp addArrangedSubview:self.qrSection];
 
-    // 2. Username & Password section
+    // 2. Primary Username & Password section (supports iOS Passwords / Face ID AutoFill)
     self.passwordSection = [UIView new];
-    self.passwordSection.hidden = YES;
+    self.passwordSection.hidden = NO;
     UIStackView *pw = [UIStackView new];
     pw.translatesAutoresizingMaskIntoConstraints = NO;
     pw.axis = UILayoutConstraintAxisVertical;
@@ -731,8 +921,10 @@ static UIButton *make_glass_button(NSString *title,
     ]];
 
     self.userField = [self makeGlassFieldWithPlaceholder:@"Steam username" secure:NO];
+    self.userField.textContentType = UITextContentTypeUsername;
     self.userField.returnKeyType = UIReturnKeyNext;
     self.passField = [self makeGlassFieldWithPlaceholder:@"Password" secure:YES];
+    self.passField.textContentType = UITextContentTypePassword;
     self.passField.returnKeyType = UIReturnKeyGo;
 
     self.pwEyeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -775,6 +967,7 @@ static UIButton *make_glass_button(NSString *title,
     [gs addArrangedSubview:gRow];
 
     self.guardCodeField = [self makeGlassFieldWithPlaceholder:@"Steam Guard code" secure:NO];
+    self.guardCodeField.textContentType = UITextContentTypeOneTimeCode;
     self.guardCodeField.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
     self.guardCodeField.font = [UIFont monospacedSystemFontOfSize:17 weight:UIFontWeightSemibold];
     self.guardCodeField.textAlignment = NSTextAlignmentCenter;
@@ -786,7 +979,7 @@ static UIButton *make_glass_button(NSString *title,
     [gs addArrangedSubview:self.guardVerifyBtn];
 
     self.switchToQRBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.switchToQRBtn setTitle:@"Use QR code instead" forState:UIControlStateNormal];
+    [self.switchToQRBtn setTitle:@"Scan QR code from another device" forState:UIControlStateNormal];
     self.switchToQRBtn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
     self.switchToQRBtn.tintColor = [UIColor colorWithWhite:1.0 alpha:0.68];
     [self.switchToQRBtn addTarget:self action:@selector(showQRAuthTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -932,6 +1125,7 @@ static UIButton *make_glass_button(NSString *title,
 - (void)showPasswordAuthTapped {
     [self.steamClient cancel];
     self.qrActive = NO;
+    self.pollingAuth = NO;
     self.usePasswordAuth = YES;
     self.qrSection.hidden = YES;
     self.passwordSection.hidden = NO;
@@ -941,6 +1135,7 @@ static UIButton *make_glass_button(NSString *title,
 - (void)showQRAuthTapped {
     [self.view endEditing:YES];
     [self.steamClient cancel];
+    self.pollingAuth = NO;
     self.usePasswordAuth = NO;
     self.passwordSection.hidden = YES;
     self.qrSection.hidden = NO;
@@ -953,7 +1148,6 @@ static UIButton *make_glass_button(NSString *title,
     self.qrActive = YES;
     self.qrChallengeURL = nil;
     self.qrImageView.image = nil;
-    self.openSteamAppBtn.enabled = NO;
     [self.qrSpinner startAnimating];
 
     __weak typeof(self) weakSelf = self;
@@ -968,9 +1162,8 @@ static UIButton *make_glass_button(NSString *title,
         }
         s.qrChallengeURL = challengeURL;
         s.qrImageView.image = make_qr_image(challengeURL, 320);
-        s.openSteamAppBtn.enabled = YES;
 
-        // Background poll for QR / Steam App approval
+        // Background poll for QR approval from another device
         [s.steamClient pollUntilAuthenticatedWithStatus:nil
                                        challengeRefresh:^(NSString *newURL) {
             __strong typeof(weakSelf) s2 = weakSelf;
@@ -992,14 +1185,6 @@ static UIButton *make_glass_button(NSString *title,
     }];
 }
 
-- (void)openSteamAppTapped {
-    if (!self.qrChallengeURL.length) return;
-    NSURL *url = [NSURL URLWithString:self.qrChallengeURL];
-    if (url) {
-        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
-    }
-}
-
 - (void)copyDepotCommandTapped {
     UIPasteboard.generalPasteboard.string = @"download_depot 620 661";
     [self.cmdCopyBtn setTitle:@"Copied" forState:UIControlStateNormal];
@@ -1016,10 +1201,13 @@ static UIButton *make_glass_button(NSString *title,
 }
 
 - (void)textFieldDidBeginEditing:(UITextField *)tf {
+    self.activeField = tf;
     tf.layer.borderColor = UIColor.systemBlueColor.CGColor;
+    [self scrollActiveFieldIntoView:YES];
 }
 
 - (void)textFieldDidEndEditing:(UITextField *)tf {
+    if (self.activeField == tf) self.activeField = nil;
     tf.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.10].CGColor;
 }
 
@@ -1045,13 +1233,52 @@ static UIButton *make_glass_button(NSString *title,
 - (void)setBusyState:(BOOL)busy {
     self.busy = busy;
     self.steamBtn.enabled = !busy;
-    self.openSteamAppBtn.enabled = !busy && self.qrChallengeURL.length > 0;
     self.importBtn.enabled = !busy;
     self.refreshBtn.enabled = !busy;
     self.userField.enabled = !busy;
     self.passField.enabled = !busy;
-    self.progressCard.hidden = !busy;
+    // When downloading from Steam, progress lives cleanly inline on the Portal 2 & Linux runtime rows.
+    self.progressCard.hidden = !busy || self.downloadingFromSteam;
     if (!busy) [self.guardSpinner stopAnimating];
+    [self syncSignedInCard];
+}
+
+- (void)syncSignedInCard {
+    BOOL authed = self.steamClient.isAuthenticated;
+    self.authCard.hidden = authed;
+    self.signedInCard.hidden = !authed;
+    if (!authed) return;
+    NSString *acct = self.steamClient.accountName.length ? self.steamClient.accountName : @"Steam";
+    self.signedInLbl.text = [NSString stringWithFormat:@"Logged in as: %@", acct];
+    if (self.downloadingFromSteam) {
+        [self.signedInActionBtn setTitle:@"Cancel" forState:UIControlStateNormal];
+        self.signedInActionBtn.tintColor = UIColor.systemRedColor;
+        self.retryDownloadBtn.hidden = YES;
+    } else {
+        [self.signedInActionBtn setTitle:@"Sign out" forState:UIControlStateNormal];
+        self.signedInActionBtn.tintColor = [UIColor colorWithWhite:1.0 alpha:0.65];
+        NSString *gameDir = [self.documentsDir stringByAppendingPathComponent:@"game"];
+        NSString *linuxDir = [self.documentsDir stringByAppendingPathComponent:@"linux"];
+        NSString *prepDir = [self.documentsDir stringByAppendingPathComponent:@"prep"];
+        const char *gid = self.gameID.length ? self.gameID.UTF8String : "portal2";
+        BOOL allReady = has_portal2_game_files(gameDir) && has_portal2_linux_files(linuxDir) &&
+                        p2_elfprep_is_ready(gid, prepDir.fileSystemRepresentation);
+        self.retryDownloadBtn.hidden = allReady;
+    }
+}
+
+- (void)signedInActionTapped {
+    if (self.downloadingFromSteam) {
+        [self cancelOperationTapped];
+        return;
+    }
+    [self.steamClient signOut];
+    self.downloadingFromSteam = NO;
+    [self showMessage:nil isError:NO];
+    [self syncSignedInCard];
+    if (!self.usePasswordAuth && self.sourceSeg.selectedSegmentIndex == 0) {
+        [self startQRAuthSession];
+    }
 }
 
 - (void)refreshStatusAndAutoPrep:(BOOL)autoPrep {
@@ -1141,6 +1368,7 @@ static UIButton *make_glass_button(NSString *title,
 - (void)verifyGuardCodeTapped {
     [self.view endEditing:YES];
     [self showMessage:nil isError:NO];
+    self.guardVerifyBtn.enabled = NO;
     [self setBusyState:YES];
     [self.guardSpinner startAnimating];
     self.progressStageLbl.text = @"Verifying code...";
@@ -1152,16 +1380,23 @@ static UIButton *make_glass_button(NSString *title,
     [self.steamClient submitGuardCode:self.guardCodeField.text ?: @"" completion:^(NSError *err) {
         __strong typeof(weakSelf) s = weakSelf;
         if (!s) return;
+        s.guardVerifyBtn.enabled = YES;
         if (err) {
-            [s setBusyState:NO];
+            if (!s.pollingAuth) [s setBusyState:NO];
             [s showMessage:err.localizedDescription isError:YES];
             return;
         }
-        [s pollAndDownload];
+        s.progressDetailLbl.text = @"Code accepted — signing in...";
+        if (!s.pollingAuth) {
+            [s pollAndDownload];
+        } else {
+            [s.steamClient wakeAuthPoll];
+        }
     }];
 }
 
 - (void)pollAndDownload {
+    self.pollingAuth = YES;
     [self setBusyState:YES];
     self.progressStageLbl.text = @"Waiting for Steam approval...";
     self.progressPctLbl.text = @"10%";
@@ -1173,45 +1408,80 @@ static UIButton *make_glass_button(NSString *title,
     } challengeRefresh:nil completion:^(NSError *err) {
         __strong typeof(weakSelf) s = weakSelf;
         if (!s) return;
+        s.pollingAuth = NO;
         if (err) {
             [s setBusyState:NO];
-            [s showMessage:err.localizedDescription isError:YES];
+            if (err.code != -999) {
+                [s showMessage:err.localizedDescription isError:YES];
+            }
             return;
         }
         [s.guardSpinner stopAnimating];
         s.guardBox.hidden = YES;
         s.passField.text = @"";
+        s.guardCodeField.text = @"";
         [s startSteamDownload];
     }];
 }
 
 - (void)startSteamDownload {
+    [self.view endEditing:YES];
+    self.downloadingFromSteam = YES;
     [self setBusyState:YES];
     [self showMessage:nil isError:NO];
+    [self.gameRow setActiveWithText:@"Connecting..." progress:-1.0f];
+    [self.linuxRow setReady:NO stateText:@"Queued"];
     __weak typeof(self) weakSelf = self;
     [self.steamClient downloadPortal2ToDocuments:self.documentsDir
                                         progress:^(P2SteamDownloadProgress *p) {
         __strong typeof(weakSelf) s = weakSelf;
         if (!s) return;
-        s.progressStageLbl.text = p.stage;
-        s.progressPctLbl.text = [NSString stringWithFormat:@"%.0f%%", p.fraction * 100.0];
-        if (p.bytesTotal > 0) {
-            NSString *speed = p.bytesPerSecond > 1024 ? [NSString stringWithFormat:@" · %@/s", fmt_bytes((uint64_t)p.bytesPerSecond)] : @"";
-            s.progressDetailLbl.text = [NSString stringWithFormat:@"%@ / %@%@\n%@",
-                                        fmt_bytes(p.bytesDone), fmt_bytes(p.bytesTotal), speed, p.detail ?: @""];
-        } else {
-            s.progressDetailLbl.text = p.detail ?: @"";
+        if (p.phase == P2SteamDownloadPhaseConnecting) {
+            [s.gameRow setActiveWithText:p.stage progress:-1.0f];
+        } else if (p.phase == P2SteamDownloadPhaseGame) {
+            if (p.phaseFraction >= 1.0) {
+                [s.gameRow setReady:YES stateText:@"Ready"];
+            } else {
+                NSString *speed = p.bytesPerSecond > 1024 ? [NSString stringWithFormat:@" · %@/s", fmt_bytes((uint64_t)p.bytesPerSecond)] : @"";
+                NSString *txt = p.phaseBytesTotal > 0
+                    ? [NSString stringWithFormat:@"%.0f%% · %@ / %@%@",
+                       p.phaseFraction * 100.0, fmt_bytes(p.phaseBytesDone), fmt_bytes(p.phaseBytesTotal), speed]
+                    : [NSString stringWithFormat:@"%.0f%%", p.phaseFraction * 100.0];
+                [s.gameRow setActiveWithText:txt progress:(float)p.phaseFraction];
+            }
+        } else if (p.phase == P2SteamDownloadPhaseLinux) {
+            [s.gameRow setReady:YES stateText:@"Ready"];
+            if (p.phaseFraction >= 1.0) {
+                [s.linuxRow setActiveWithText:@"Preparing..." progress:-1.0f];
+            } else {
+                NSString *speed = p.bytesPerSecond > 1024 ? [NSString stringWithFormat:@" · %@/s", fmt_bytes((uint64_t)p.bytesPerSecond)] : @"";
+                NSString *txt = p.phaseBytesTotal > 0
+                    ? [NSString stringWithFormat:@"%.0f%% · %@ / %@%@",
+                       p.phaseFraction * 100.0, fmt_bytes(p.phaseBytesDone), fmt_bytes(p.phaseBytesTotal), speed]
+                    : [NSString stringWithFormat:@"%.0f%%", p.phaseFraction * 100.0];
+                [s.linuxRow setActiveWithText:txt progress:(float)p.phaseFraction];
+            }
+        } else if (p.phase == P2SteamDownloadPhasePrep) {
+            [s.gameRow setReady:YES stateText:@"Ready"];
+            if (p.phaseFraction >= 1.0) {
+                [s.linuxRow setReady:YES stateText:@"Ready"];
+            } else {
+                [s.linuxRow setActiveWithText:@"Preparing..." progress:-1.0f];
+            }
         }
-        s.progressBar.progress = (float)p.fraction;
     } completion:^(NSError *err) {
         __strong typeof(weakSelf) s = weakSelf;
         if (!s) return;
+        s.downloadingFromSteam = NO;
         [s setBusyState:NO];
         [s refreshStatusAndAutoPrep:NO];
+        [s syncSignedInCard];
         if (err) {
-            [s showMessage:err.localizedDescription isError:YES];
+            if (err.code != -999) {
+                [s showMessage:err.localizedDescription isError:YES];
+            }
         } else {
-            [s showMessage:@"Portal 2 and its Linux build are ready to play." isError:NO];
+            [s showMessage:@"Portal 2 and its Linux runtime are ready to play." isError:NO];
         }
     }];
 }

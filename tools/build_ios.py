@@ -121,7 +121,7 @@ def main():
     # runtime/ios/metal_ios.m s'en sert pour savoir si Metal est disponible.
     static = ['-DRT_D3D9METAL_STATIC'] if d3d9metal else []
     units = [(str(p), runtime_flags + (static if p.name == 'd3d9.c' else [])) for p in sorted(Path('runtime').glob('*.c'))]
-    units += [(str(p), runtime_flags) for p in sorted(Path('runtime/ios').glob('*.c'))]
+    units += [(str(p), runtime_flags + static) for p in sorted(Path('runtime/ios').glob('*.c'))]
     units += [(str(p), runtime_flags + static + ['-fobjc-arc']) for p in sorted(Path('runtime/ios').glob('*.m'))]
     units.append(('src/main.c', runtime_flags + ['-Dmain=p2_main', f'-DRT_GAME_PROGRAM="{game["program"]}"']))
     units.append(('ios/main_ios.c', runtime_flags))

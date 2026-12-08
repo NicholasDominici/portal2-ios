@@ -440,14 +440,30 @@ static void apply_layout(void) {
 
 @implementation P2SceneDelegate
 
+static BOOL setup_required_at_launch(void) {
+    const char *home = getenv("HOME");
+    if (!home || !*home) return NO;
+    NSString *docs = [[NSString stringWithUTF8String:home] stringByAppendingPathComponent:@"Documents"];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    BOOL isDir1 = NO, isDir2 = NO;
+    BOOL hasGame = [fm fileExistsAtPath:[docs stringByAppendingPathComponent:@"game/portal2/pak01_dir.vpk"]];
+    BOOL hasLinux = [fm fileExistsAtPath:[docs stringByAppendingPathComponent:@"linux/portal2_linux"]] ||
+                    ([fm fileExistsAtPath:[docs stringByAppendingPathComponent:@"linux/bin/linux32"] isDirectory:&isDir1] && isDir1) ||
+                    ([fm fileExistsAtPath:[docs stringByAppendingPathComponent:@"prep"] isDirectory:&isDir2] && isDir2);
+    return !(hasGame && hasLinux);
+}
+
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     (void)session; (void)options;
     if (![scene isKindOfClass:UIWindowScene.class]) return;
     connected = (UIWindowScene *)scene;
     load_prefs_once();
+    if (!tracked_window && setup_required_at_launch()) {
+        g_setup_orientation_override = YES;
+    }
     CGRect bounds = connected.coordinateSpace.bounds;
     record_scene_metrics(connected, bounds);
-    sync_orientations(connected, YES);
+    sync_orientations(connected, !g_setup_orientation_override);
 
     if (tracked_window) {
         if (!tv_scene) {

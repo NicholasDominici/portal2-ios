@@ -18,8 +18,12 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 
 ALLOWED_DOC_IMAGES = {
+    'docs/images/duo-ds-mode.jpg',
+    'docs/images/gameplay-savestates.jpg',
     'docs/images/iphone-ingame.jpg',
     'docs/images/iphone-menu.jpg',
+    'docs/images/setup-portrait.jpg',
+    'docs/images/setup-steam.jpg',
 }
 
 FORBIDDEN_SUFFIXES = {
