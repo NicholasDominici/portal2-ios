@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
-    runs-on: macos-15  # Apple Silicon, like the target
+    runs-on: macos-latest  # Apple Silicon, like the target
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
