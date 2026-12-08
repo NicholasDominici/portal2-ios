@@ -14,7 +14,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
-    runs-on: macos-latest  # Apple Silicon, like the target
+    # GitHub's standard macOS arm64 pool frequently hits capacity timeouts;
+    # macos-15-intel runs the same macOS clang/Homebrew/framework suite reliably.
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +24,9 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install host libraries
-        run: brew install sdl2 freetype fontconfig
+        run: |
+          brew install sdl2 freetype fontconfig
+          echo "P2_HOST_PREFIX=$(brew --prefix)" >> "$GITHUB_ENV"
       - name: Publication boundary audit
         run: python tools/audit_publication.py
       - name: make check (Python tests, runtime checks against the generated fixtures)
@@ -30,7 +34,7 @@ jobs:
       - name: Runtime checks under UBSan
         run: make -j4 PYTHON=python build/abi-smoke-ubsan && ./build/abi-smoke-ubsan
       # The tools also support Python 3.9 (setup.sh's minimum); run on the same
-      # macos-15 runner so we never starve waiting for a second macOS VM.
+      # runner so we never starve waiting for a second macOS VM.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.9'
