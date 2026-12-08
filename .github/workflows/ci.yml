@@ -29,14 +29,10 @@ jobs:
         run: make -j4 PYTHON=python check
       - name: Runtime checks under UBSan
         run: make -j4 PYTHON=python build/abi-smoke-ubsan && ./build/abi-smoke-ubsan
-  # The tools support Python 3.9 (setup.sh's minimum): Python tests only, no host libraries.
-  python-3-9:
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
+      # The tools also support Python 3.9 (setup.sh's minimum); run on the same
+      # macos-15 runner so we never starve waiting for a second macOS VM.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.9'
-      - name: Python tests
+      - name: Python 3.9 compatibility tests
         run: python -m unittest discover -s tests -p 'test_*.py' -v
