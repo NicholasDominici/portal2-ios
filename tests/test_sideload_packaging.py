@@ -50,8 +50,8 @@ class SideloadPackagingTests(unittest.TestCase):
         self.assertIn('p2_elfprep_prepare', src)
         self.assertIn('rt_ios_present_game_setup_blocking', src)
         setup = (ROOT / 'runtime/ios/p2_game_setup.m').read_text()
-        self.assertIn('Sign in & Download Portal 2', setup)
-        self.assertIn('Import Game Folder from Files', setup)
+        self.assertIn('Sign in', setup)
+        self.assertIn('Choose Folder from Files', setup)
         self.assertIn('UIDocumentPickerViewController', setup)
 
     def test_build_ios_supports_unsigned_and_ipa_flags(self):

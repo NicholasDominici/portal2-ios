@@ -1,4 +1,4 @@
-// Native iOS Portal 2 Setup, Files Importer, and Steam Auto-Downloader UI.
+// Native iOS Steam-themed Portal 2 Setup, Steam Login & Auto-Downloader, and Files Importer.
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
@@ -13,6 +13,7 @@
 #include "scene_ios.h"
 
 extern UIViewController *p2_scene_overlay_vc(void); // scene_ios.m
+extern UIWindow *p2_scene_bootstrap_window(void);  // scene_ios.m
 
 // ---- Game data inspection & smart folder import helpers ----
 
@@ -69,9 +70,7 @@ static BOOL copy_tree_with_progress(NSString *src,
                             error:nil];
         [fm removeItemAtPath:dp error:nil];
         NSError *copyErr = nil;
-        if (![fm copyItemAtPath:sp toPath:dp error:&copyErr]) {
-            return NO;
-        }
+        if (![fm copyItemAtPath:sp toPath:dp error:&copyErr]) return NO;
         NSDictionary *attrs = [fm attributesOfItemAtPath:dp error:nil];
         totalBytes += [attrs[NSFileSize] unsignedLongLongValue];
         CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
@@ -97,7 +96,228 @@ static NSString *fmt_bytes(uint64_t b) {
     return [NSString stringWithFormat:@"%llu B", (unsigned long long)b];
 }
 
-// ---- Aperture Laboratories Native iOS Setup Controller ----
+// ---- Crisp Steam UI Primitives ----
+
+@interface P2SteamMarkView : UIView
+@end
+
+@implementation P2SteamMarkView
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.backgroundColor = UIColor.clearColor;
+        self.opaque = NO;
+    }
+    return self;
+}
+- (void)drawRect:(CGRect)rect {
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (!ctx) return;
+    CGFloat s = MIN(rect.size.width, rect.size.height);
+    CGPoint c = CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect));
+    CGFloat r = s * 0.48;
+
+    CGContextSaveGState(ctx);
+    UIBezierPath *disc = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(c.x - r, c.y - r, r * 2, r * 2)];
+    [disc addClip];
+    [[UIColor colorWithRed:0.12 green:0.20 blue:0.29 alpha:1.0] setFill];
+    [disc fill];
+
+    CGPoint pTop = CGPointMake(c.x + r * 0.25, c.y - r * 0.16);
+    CGPoint pMid = CGPointMake(c.x - r * 0.14, c.y + r * 0.34);
+    CGPoint pLeft = CGPointMake(c.x - r * 0.96, c.y + r * 0.02);
+
+    [[UIColor colorWithWhite:0.92 alpha:1.0] setStroke];
+    [[UIColor colorWithWhite:0.92 alpha:1.0] setFill];
+
+    UIBezierPath *arm = [UIBezierPath bezierPath];
+    [arm moveToPoint:pLeft];
+    [arm addLineToPoint:pMid];
+    arm.lineWidth = r * 0.28;
+    arm.lineCapStyle = kCGLineCapRound;
+    [arm stroke];
+
+    UIBezierPath *rod = [UIBezierPath bezierPath];
+    [rod moveToPoint:pMid];
+    [rod addLineToPoint:pTop];
+    rod.lineWidth = r * 0.34;
+    rod.lineCapStyle = kCGLineCapRound;
+    [rod stroke];
+
+    CGFloat r1 = r * 0.34, r1i = r * 0.21, r1c = r * 0.12;
+    [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(pTop.x - r1, pTop.y - r1, r1 * 2, r1 * 2)] fill];
+    [[UIColor colorWithRed:0.106 green:0.157 blue:0.220 alpha:1.0] setFill];
+    [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(pTop.x - r1i, pTop.y - r1i, r1i * 2, r1i * 2)] fill];
+    [[UIColor colorWithWhite:0.92 alpha:1.0] setFill];
+    [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(pTop.x - r1c, pTop.y - r1c, r1c * 2, r1c * 2)] fill];
+
+    CGFloat r2 = r * 0.24, r2i = r * 0.145, r2c = r * 0.08;
+    [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(pMid.x - r2, pMid.y - r2, r2 * 2, r2 * 2)] fill];
+    [[UIColor colorWithRed:0.106 green:0.157 blue:0.220 alpha:1.0] setFill];
+    [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(pMid.x - r2i, pMid.y - r2i, r2i * 2, r2i * 2)] fill];
+    [[UIColor colorWithWhite:0.92 alpha:1.0] setFill];
+    [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(pMid.x - r2c, pMid.y - r2c, r2c * 2, r2c * 2)] fill];
+
+    CGContextRestoreGState(ctx);
+}
+@end
+
+// Authentic flat-gradient Steam button (#06BFFF -> #2D73FF for Steam Blue, #75B022 -> #588A1B for Play Green)
+@interface P2SteamActionButton : UIButton
+@property (nonatomic, strong) CAGradientLayer *gradLayer;
+@end
+
+@implementation P2SteamActionButton
++ (instancetype)buttonWithTitle:(NSString *)title
+                         symbol:(nullable NSString *)symbol
+                         colors:(NSArray<UIColor *> *)colors
+                         target:(id)target
+                         action:(SEL)action {
+    P2SteamActionButton *b = [P2SteamActionButton buttonWithType:UIButtonTypeSystem];
+    b.translatesAutoresizingMaskIntoConstraints = NO;
+    b.layer.cornerRadius = 4;
+    b.clipsToBounds = YES;
+    b.tintColor = UIColor.whiteColor;
+
+    UIButtonConfiguration *cfg = [UIButtonConfiguration plainButtonConfiguration];
+    cfg.title = title;
+    cfg.baseForegroundColor = UIColor.whiteColor;
+    cfg.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+    cfg.background.cornerRadius = 4;
+    cfg.background.backgroundColor = UIColor.clearColor;
+    cfg.titleLineBreakMode = NSLineBreakByTruncatingTail;
+    cfg.contentInsets = NSDirectionalEdgeInsetsMake(11, 14, 11, 14);
+    cfg.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *inAttr) {
+        NSMutableDictionary *d = [inAttr mutableCopy];
+        d[NSFontAttributeName] = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+        return d;
+    };
+    if (symbol.length) {
+        UIImageSymbolConfiguration *sc = [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold];
+        cfg.image = [UIImage systemImageNamed:symbol withConfiguration:sc];
+        cfg.imagePadding = 8;
+    }
+    b.configuration = cfg;
+
+    CAGradientLayer *gl = [CAGradientLayer layer];
+    NSMutableArray *cgCols = [NSMutableArray arrayWithCapacity:colors.count];
+    for (UIColor *c in colors) [cgCols addObject:(__bridge id)c.CGColor];
+    gl.colors = cgCols;
+    gl.startPoint = CGPointMake(0.0, 0.5);
+    gl.endPoint = CGPointMake(1.0, 0.5);
+    [b.layer insertSublayer:gl atIndex:0];
+    b.gradLayer = gl;
+
+    [b addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
+    [b.heightAnchor constraintEqualToConstant:44].active = YES;
+    return b;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.gradLayer.frame = self.bounds;
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    self.alpha = highlighted ? 0.85 : (self.enabled ? 1.0 : 0.35);
+}
+
+- (void)setEnabled:(BOOL)enabled {
+    [super setEnabled:enabled];
+    self.alpha = enabled ? 1.0 : 0.35;
+}
+@end
+
+@interface P2SteamSurfaceView : UIView
+@property (nonatomic, strong) CAGradientLayer *bgGrad;
+@end
+
+@implementation P2SteamSurfaceView
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _bgGrad = [CAGradientLayer layer];
+        _bgGrad.colors = @[
+            (__bridge id)[UIColor colorWithRed:0.106 green:0.157 blue:0.220 alpha:1.0].CGColor, // #1B2838
+            (__bridge id)[UIColor colorWithRed:0.090 green:0.102 blue:0.129 alpha:1.0].CGColor, // #171A21
+        ];
+        _bgGrad.startPoint = CGPointMake(0.5, 0.0);
+        _bgGrad.endPoint = CGPointMake(0.5, 0.75);
+        [self.layer addSublayer:_bgGrad];
+    }
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.bgGrad.frame = self.bounds;
+}
+@end
+
+// Quiet inline checklist row (no heavy card border)
+@interface P2SteamCheckRow : UIView
+@property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UILabel *titleLbl;
+@property (nonatomic, strong) UILabel *stateLbl;
+- (void)setReady:(BOOL)ready stateText:(NSString *)text;
+@end
+
+@implementation P2SteamCheckRow
+- (instancetype)initWithTitle:(NSString *)title {
+    self = [super initWithFrame:CGRectZero];
+    if (self) {
+        self.translatesAutoresizingMaskIntoConstraints = NO;
+        _iconView = [UIImageView new];
+        _iconView.translatesAutoresizingMaskIntoConstraints = NO;
+        _iconView.contentMode = UIViewContentModeScaleAspectFit;
+
+        _titleLbl = [UILabel new];
+        _titleLbl.text = title;
+        _titleLbl.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+        _titleLbl.textColor = [UIColor colorWithRed:0.78 green:0.83 blue:0.89 alpha:1.0];
+
+        _stateLbl = [UILabel new];
+        _stateLbl.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+        _stateLbl.textAlignment = NSTextAlignmentRight;
+        [_stateLbl setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_iconView, _titleLbl, _stateLbl]];
+        row.translatesAutoresizingMaskIntoConstraints = NO;
+        row.axis = UILayoutConstraintAxisHorizontal;
+        row.alignment = UIStackViewAlignmentCenter;
+        row.spacing = 8;
+        [self addSubview:row];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [_iconView.widthAnchor constraintEqualToConstant:15],
+            [_iconView.heightAnchor constraintEqualToConstant:15],
+            [row.topAnchor constraintEqualToAnchor:self.topAnchor constant:3],
+            [row.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-3],
+            [row.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+            [row.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        ]];
+        [self setReady:NO stateText:@"Not installed"];
+    }
+    return self;
+}
+
+- (void)setReady:(BOOL)ready stateText:(NSString *)text {
+    self.stateLbl.text = text;
+    if (ready) {
+        UIColor *green = [UIColor colorWithRed:0.545 green:0.773 blue:0.247 alpha:1.0]; // #8BC53F
+        self.iconView.image = [UIImage systemImageNamed:@"checkmark.circle.fill"];
+        self.iconView.tintColor = green;
+        self.stateLbl.textColor = green;
+    } else {
+        UIColor *muted = [UIColor colorWithRed:0.52 green:0.56 blue:0.62 alpha:1.0];
+        self.iconView.image = [UIImage systemImageNamed:@"circle"];
+        self.iconView.tintColor = muted;
+        self.stateLbl.textColor = muted;
+    }
+}
+@end
+
+// ---- Main Steam-Themed Setup Controller ----
 
 @interface P2GameSetupViewController : UIViewController <UIDocumentPickerDelegate, UITextFieldDelegate> {
     _Atomic int _importCancelled;
@@ -110,74 +330,105 @@ static NSString *fmt_bytes(uint64_t b) {
 
 @property (nonatomic, strong) P2SteamClient *steamClient;
 @property (nonatomic, assign) BOOL busy;
+@property (nonatomic, assign) NSInteger activeTab;
 
 @property (nonatomic, strong) UIScrollView *scrollView;
-@property (nonatomic, strong) UIStackView *stack;
+@property (nonatomic, strong) UIStackView *outerStack;
+@property (nonatomic, strong) UIStackView *leftCol;
+@property (nonatomic, strong) UIStackView *rightCol;
 
-// Status rows
-@property (nonatomic, strong) UIImageView *gameIcon;
-@property (nonatomic, strong) UILabel *gameStatusLbl;
-@property (nonatomic, strong) UIImageView *linuxIcon;
-@property (nonatomic, strong) UILabel *linuxStatusLbl;
-@property (nonatomic, strong) UIImageView *prepIcon;
-@property (nonatomic, strong) UILabel *prepStatusLbl;
+// Install status & Play CTA
+@property (nonatomic, strong) P2SteamCheckRow *gameRow;
+@property (nonatomic, strong) P2SteamCheckRow *linuxRow;
+@property (nonatomic, strong) P2SteamActionButton *launchBtn;
 
-// Steam login card
+// Tabs
+@property (nonatomic, strong) UIButton *tabSteamBtn;
+@property (nonatomic, strong) UIButton *tabImportBtn;
+@property (nonatomic, strong) UIView *tabSteamLine;
+@property (nonatomic, strong) UIView *tabImportLine;
+@property (nonatomic, strong) UIView *steamPane;
+@property (nonatomic, strong) UIView *importPane;
+
+// Steam Sign-In
 @property (nonatomic, strong) UITextField *userField;
 @property (nonatomic, strong) UITextField *passField;
-@property (nonatomic, strong) UIButton *steamBtn;
+@property (nonatomic, strong) UIButton *pwEyeBtn;
+@property (nonatomic, strong) P2SteamActionButton *steamBtn;
+
+// Steam Guard
 @property (nonatomic, strong) UIView *guardBox;
+@property (nonatomic, strong) UIActivityIndicatorView *guardSpinner;
 @property (nonatomic, strong) UILabel *guardHintLbl;
 @property (nonatomic, strong) UITextField *guardCodeField;
-@property (nonatomic, strong) UIButton *guardVerifyBtn;
+@property (nonatomic, strong) P2SteamActionButton *guardVerifyBtn;
 
-// Progress / error card
+// Progress panel
 @property (nonatomic, strong) UIView *progressCard;
 @property (nonatomic, strong) UILabel *progressStageLbl;
+@property (nonatomic, strong) UILabel *progressPctLbl;
 @property (nonatomic, strong) UILabel *progressDetailLbl;
 @property (nonatomic, strong) UIProgressView *progressBar;
 @property (nonatomic, strong) UIButton *cancelBtn;
+
+// Message line
 @property (nonatomic, strong) UILabel *messageLbl;
 
-// Import & Launch buttons
-@property (nonatomic, strong) UIButton *importBtn;
-@property (nonatomic, strong) UIButton *launchBtn;
+// Files Importer
+@property (nonatomic, strong) P2SteamActionButton *importBtn;
+@property (nonatomic, strong) UIButton *cmdCopyBtn;
+@property (nonatomic, strong) UIButton *refreshBtn;
 @end
 
 @implementation P2GameSetupViewController
 
-- (UIColor *)apertureCyan { return [UIColor colorWithRed:0.10 green:0.64 blue:1.0 alpha:1.0]; }
-- (UIColor *)apertureOrange { return [UIColor colorWithRed:0.96 green:0.48 blue:0.11 alpha:1.0]; }
-- (UIColor *)cardBG { return [UIColor colorWithRed:0.09 green:0.11 blue:0.15 alpha:1.0]; }
-- (UIColor *)fieldBG { return [UIColor colorWithRed:0.06 green:0.08 blue:0.11 alpha:1.0]; }
+- (UIColor *)steamBlue { return [UIColor colorWithRed:0.098 green:0.600 blue:1.0 alpha:1.0]; }      // #1999FF
+- (UIColor *)steamCyan { return [UIColor colorWithRed:0.024 green:0.749 blue:1.0 alpha:1.0]; }      // #06BFFF
+- (UIColor *)steamBlueEnd { return [UIColor colorWithRed:0.176 green:0.451 blue:1.0 alpha:1.0]; }   // #2D73FF
+- (UIColor *)steamPanelBG { return [UIColor colorWithRed:0.094 green:0.102 blue:0.129 alpha:1.0]; } // #181A21
+- (UIColor *)steamFieldBG { return [UIColor colorWithRed:0.196 green:0.208 blue:0.235 alpha:1.0]; } // #32353C
+- (UIColor *)steamHairline { return [UIColor colorWithRed:0.22 green:0.25 blue:0.30 alpha:0.65]; }
+- (UIColor *)steamMuted { return [UIColor colorWithRed:0.686 green:0.686 blue:0.686 alpha:1.0]; }   // #AFAFAF
 
-- (UIView *)makeCard {
+- (UIView *)makePanel {
     UIView *v = [UIView new];
     v.translatesAutoresizingMaskIntoConstraints = NO;
-    v.backgroundColor = [self cardBG];
-    v.layer.cornerRadius = 16;
+    v.backgroundColor = [self steamPanelBG];
+    v.layer.cornerRadius = 8;
     v.layer.borderWidth = 1.0;
-    v.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.09].CGColor;
+    v.layer.borderColor = [self steamHairline].CGColor;
     return v;
 }
 
-- (UITextField *)makeFieldWithPlaceholder:(NSString *)ph secure:(BOOL)secure {
+- (UILabel *)makeFieldLabel:(NSString *)text blue:(BOOL)blue {
+    UILabel *l = [UILabel new];
+    l.attributedText = [[NSAttributedString alloc]
+        initWithString:text.uppercaseString
+            attributes:@{
+                NSFontAttributeName: [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold],
+                NSForegroundColorAttributeName: blue ? [self steamBlue] : [self steamMuted],
+                NSKernAttributeName: @0.5,
+            }];
+    return l;
+}
+
+- (UITextField *)makeSteamFieldWithPlaceholder:(NSString *)ph secure:(BOOL)secure {
     UITextField *tf = [UITextField new];
     tf.translatesAutoresizingMaskIntoConstraints = NO;
-    tf.backgroundColor = [self fieldBG];
+    tf.backgroundColor = [self steamFieldBG];
     tf.textColor = UIColor.whiteColor;
-    tf.tintColor = [self apertureCyan];
+    tf.tintColor = [self steamCyan];
     tf.font = [UIFont systemFontOfSize:15 weight:UIFontWeightRegular];
     tf.attributedPlaceholder = [[NSAttributedString alloc]
         initWithString:ph
-            attributes:@{NSForegroundColorAttributeName: [UIColor colorWithWhite:1.0 alpha:0.38]}];
+            attributes:@{NSForegroundColorAttributeName: [UIColor colorWithWhite:1.0 alpha:0.26]}];
     tf.autocorrectionType = UITextAutocorrectionTypeNo;
     tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
     tf.spellCheckingType = UITextSpellCheckingTypeNo;
     tf.secureTextEntry = secure;
-    tf.layer.cornerRadius = 10;
+    tf.layer.cornerRadius = 4;
     tf.layer.borderWidth = 1.0;
-    tf.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.10].CGColor;
+    tf.layer.borderColor = UIColor.clearColor.CGColor;
     tf.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 12, 1)];
     tf.leftViewMode = UITextFieldViewModeAlways;
     tf.delegate = self;
@@ -185,60 +436,20 @@ static NSString *fmt_bytes(uint64_t b) {
     return tf;
 }
 
-- (UIButton *)makeButtonWithTitle:(NSString *)title symbol:(NSString *)sym bg:(UIColor *)bg action:(SEL)sel {
-    UIButtonConfiguration *cfg = [UIButtonConfiguration filledButtonConfiguration];
-    cfg.title = title;
-    cfg.baseBackgroundColor = bg;
-    cfg.baseForegroundColor = UIColor.whiteColor;
-    cfg.cornerStyle = UIButtonConfigurationCornerStyleMedium;
-    cfg.contentInsets = NSDirectionalEdgeInsetsMake(12, 16, 12, 16);
-    if (sym.length) {
-        cfg.image = [UIImage systemImageNamed:sym];
-        cfg.imagePadding = 8;
-    }
-    UIButton *b = [UIButton buttonWithConfiguration:cfg primaryAction:nil];
-    b.translatesAutoresizingMaskIntoConstraints = NO;
-    [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
-    return b;
-}
-
-- (UIView *)makeStatusRowWithTitle:(NSString *)title iconOut:(UIImageView **)iconOut statusOut:(UILabel **)statusOut {
-    UIStackView *row = [UIStackView new];
-    row.axis = UILayoutConstraintAxisHorizontal;
-    row.alignment = UIStackViewAlignmentCenter;
-    row.spacing = 10;
-
-    UIImageView *iv = [UIImageView new];
-    iv.translatesAutoresizingMaskIntoConstraints = NO;
-    [iv.widthAnchor constraintEqualToConstant:22].active = YES;
-    [iv.heightAnchor constraintEqualToConstant:22].active = YES;
-    iv.contentMode = UIViewContentModeScaleAspectFit;
-
-    UILabel *tl = [UILabel new];
-    tl.text = title;
-    tl.textColor = UIColor.whiteColor;
-    tl.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
-
-    UILabel *sl = [UILabel new];
-    sl.textColor = [UIColor colorWithWhite:0.75 alpha:1.0];
-    sl.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
-    sl.textAlignment = NSTextAlignmentRight;
-    [sl setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-
-    [row addArrangedSubview:iv];
-    [row addArrangedSubview:tl];
-    [row addArrangedSubview:sl];
-    *iconOut = iv;
-    *statusOut = sl;
-    return row;
+- (void)loadView {
+    self.view = [[P2SteamSurfaceView alloc] initWithFrame:UIScreen.mainScreen.bounds];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    self.view.backgroundColor = [UIColor colorWithRed:0.047 green:0.063 blue:0.086 alpha:1.0];
-    self.title = [NSString stringWithFormat:@"%@ Setup", self.appName ?: @"Portal 2"];
     self.steamClient = [P2SteamClient new];
+
+    UINavigationBarAppearance *navApp = [UINavigationBarAppearance new];
+    [navApp configureWithTransparentBackground];
+    self.navigationController.navigationBar.standardAppearance = navApp;
+    self.navigationController.navigationBar.scrollEdgeAppearance = navApp;
+    self.navigationController.navigationBar.tintColor = [self steamBlue];
 
     if (!self.blockingLaunchMode) {
         self.navigationItem.rightBarButtonItem =
@@ -257,221 +468,457 @@ static NSString *fmt_bytes(uint64_t b) {
     self.scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     [self.view addSubview:self.scrollView];
 
-    self.stack = [UIStackView new];
-    self.stack.translatesAutoresizingMaskIntoConstraints = NO;
-    self.stack.axis = UILayoutConstraintAxisVertical;
-    self.stack.spacing = 16;
-    [self.scrollView addSubview:self.stack];
+    UIView *contentWrap = [UIView new];
+    contentWrap.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.scrollView addSubview:contentWrap];
+
+    self.outerStack = [UIStackView new];
+    self.outerStack.translatesAutoresizingMaskIntoConstraints = NO;
+    self.outerStack.axis = UILayoutConstraintAxisVertical;
+    self.outerStack.spacing = 28;
+    [contentWrap addSubview:self.outerStack];
+
+    self.leftCol = [UIStackView new];
+    self.leftCol.axis = UILayoutConstraintAxisVertical;
+    self.leftCol.spacing = 16;
+
+    self.rightCol = [UIStackView new];
+    self.rightCol.axis = UILayoutConstraintAxisVertical;
+    self.rightCol.spacing = 12;
+
+    [self.outerStack addArrangedSubview:self.leftCol];
+    [self.outerStack addArrangedSubview:self.rightCol];
 
     [NSLayoutConstraint activateConstraints:@[
         [self.scrollView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
-        [self.scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.scrollView.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor],
+        [self.scrollView.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor],
         [self.scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [self.stack.topAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor constant:16],
-        [self.stack.bottomAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.bottomAnchor constant:-28],
-        [self.stack.centerXAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.centerXAnchor],
-        [self.stack.widthAnchor constraintLessThanOrEqualToConstant:560],
-        [self.stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.scrollView.frameLayoutGuide.leadingAnchor constant:16],
-        [self.stack.trailingAnchor constraintLessThanOrEqualToAnchor:self.scrollView.frameLayoutGuide.trailingAnchor constant:-16],
+
+        [contentWrap.topAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor],
+        [contentWrap.leadingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor],
+        [contentWrap.trailingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor],
+        [contentWrap.bottomAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.bottomAnchor],
+        [contentWrap.widthAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor],
+        [contentWrap.heightAnchor constraintGreaterThanOrEqualToAnchor:self.scrollView.frameLayoutGuide.heightAnchor],
+
+        [self.outerStack.centerXAnchor constraintEqualToAnchor:contentWrap.centerXAnchor],
+        [self.outerStack.centerYAnchor constraintEqualToAnchor:contentWrap.centerYAnchor],
+        [self.outerStack.topAnchor constraintGreaterThanOrEqualToAnchor:contentWrap.topAnchor constant:24],
+        [self.outerStack.bottomAnchor constraintLessThanOrEqualToAnchor:contentWrap.bottomAnchor constant:-24],
+        [self.outerStack.widthAnchor constraintLessThanOrEqualToConstant:780],
+        [self.outerStack.leadingAnchor constraintGreaterThanOrEqualToAnchor:contentWrap.leadingAnchor constant:28],
+        [self.outerStack.trailingAnchor constraintLessThanOrEqualToAnchor:contentWrap.trailingAnchor constant:-28],
     ]];
-    NSLayoutConstraint *prefW = [self.stack.widthAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor constant:-32];
+    NSLayoutConstraint *prefW = [self.outerStack.widthAnchor constraintEqualToAnchor:contentWrap.widthAnchor constant:-56];
     prefW.priority = UILayoutPriorityDefaultHigh;
     prefW.active = YES;
 
-    // Header
-    UILabel *hdr = [UILabel new];
-    hdr.text = @"APERTURE SCIENCE · GAME DATA";
-    hdr.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightBold];
-    hdr.textColor = [self apertureCyan];
-    [self.stack addArrangedSubview:hdr];
+    [self buildLeftColumn];
+    [self buildRightColumn];
+    [self selectTab:0 animated:NO];
+    [self updateResponsiveLayout:self.view.bounds.size];
+    [self refreshStatusAndAutoPrep:YES];
+}
 
-    UILabel *sub = [UILabel new];
-    sub.text = @"Sign in with your Steam account to download Portal 2 automatically, or import your Portal 2 & Linux files from the Files app.";
-    sub.font = [UIFont systemFontOfSize:14 weight:UIFontWeightRegular];
-    sub.textColor = [UIColor colorWithWhite:0.78 alpha:1.0];
-    sub.numberOfLines = 0;
-    [self.stack addArrangedSubview:sub];
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self updateResponsiveLayout:self.view.bounds.size];
+}
 
-    // 1. Status Card
-    UIView *statusCard = [self makeCard];
-    UIStackView *stStack = [UIStackView new];
-    stStack.translatesAutoresizingMaskIntoConstraints = NO;
-    stStack.axis = UILayoutConstraintAxisVertical;
-    stStack.spacing = 10;
-    [statusCard addSubview:stStack];
+- (void)updateResponsiveLayout:(CGSize)size {
+    BOOL wide = size.width >= 660.0;
+    UILayoutConstraintAxis axis = wide ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
+    if (self.outerStack.axis != axis) {
+        self.outerStack.axis = axis;
+        self.outerStack.alignment = wide ? UIStackViewAlignmentCenter : UIStackViewAlignmentFill;
+        self.outerStack.distribution = wide ? UIStackViewDistributionFillEqually : UIStackViewDistributionFill;
+    }
+}
+
+// ---- Left Column: Steam Header, Compact Install Status, Steam Green Play ----
+
+- (void)buildLeftColumn {
+    P2SteamMarkView *mark = [[P2SteamMarkView alloc] initWithFrame:CGRectMake(0, 0, 34, 34)];
+    mark.translatesAutoresizingMaskIntoConstraints = NO;
+    [mark.widthAnchor constraintEqualToConstant:34].active = YES;
+    [mark.heightAnchor constraintEqualToConstant:34].active = YES;
+
+    UILabel *titleLbl = [UILabel new];
+    titleLbl.text = self.appName.length ? self.appName : @"Portal 2";
+    titleLbl.font = [UIFont systemFontOfSize:26 weight:UIFontWeightBold];
+    titleLbl.textColor = UIColor.whiteColor;
+
+    UIStackView *hdr = [[UIStackView alloc] initWithArrangedSubviews:@[mark, titleLbl]];
+    hdr.axis = UILayoutConstraintAxisHorizontal;
+    hdr.alignment = UIStackViewAlignmentCenter;
+    hdr.spacing = 12;
+    [self.leftCol addArrangedSubview:hdr];
+
+    UILabel *lead = [UILabel new];
+    lead.text = @"Sign in with Steam to download your copy of Portal 2, or import the game and Linux build from Files.";
+    lead.font = [UIFont systemFontOfSize:14 weight:UIFontWeightRegular];
+    lead.textColor = [UIColor colorWithRed:0.72 green:0.78 blue:0.84 alpha:1.0];
+    lead.numberOfLines = 0;
+    [self.leftCol addArrangedSubview:lead];
+
+    // Subtle divider
+    UIView *div = [UIView new];
+    div.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+    [div.heightAnchor constraintEqualToConstant:1].active = YES;
+    [self.leftCol addArrangedSubview:div];
+
+    self.gameRow = [[P2SteamCheckRow alloc] initWithTitle:@"Portal 2 files"];
+    self.linuxRow = [[P2SteamCheckRow alloc] initWithTitle:@"Linux build (depot 661)"];
+    UIStackView *checks = [[UIStackView alloc] initWithArrangedSubviews:@[self.gameRow, self.linuxRow]];
+    checks.axis = UILayoutConstraintAxisVertical;
+    checks.spacing = 6;
+    [self.leftCol addArrangedSubview:checks];
+
+    self.launchBtn = [P2SteamActionButton buttonWithTitle:@"Play"
+                                                   symbol:@"play.fill"
+                                                   colors:@[
+                                                       [UIColor colorWithRed:0.459 green:0.690 blue:0.133 alpha:1.0], // #75B022
+                                                       [UIColor colorWithRed:0.345 green:0.541 blue:0.106 alpha:1.0], // #588A1B
+                                                   ]
+                                                   target:self
+                                                   action:@selector(launchTapped)];
+    [self.leftCol addArrangedSubview:self.launchBtn];
+
+    // Give left column a comfortable width cap in landscape so right form stays crisp (~400pt)
+    NSLayoutConstraint *leftW = [self.leftCol.widthAnchor constraintEqualToConstant:280];
+    leftW.priority = UILayoutPriorityDefaultLow;
+    leftW.active = YES;
+}
+
+// ---- Right Column: Clean Steam Sign-In / Import Files Panel ----
+
+- (UIButton *)makeTabButton:(NSString *)title tag:(NSInteger)tag lineOut:(UIView **)lineOut {
+    UIButtonConfiguration *cfg = [UIButtonConfiguration plainButtonConfiguration];
+    cfg.title = title;
+    cfg.contentInsets = NSDirectionalEdgeInsetsMake(12, 8, 12, 8);
+    cfg.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *inAttr) {
+        NSMutableDictionary *d = [inAttr mutableCopy];
+        d[NSFontAttributeName] = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+        return d;
+    };
+    UIButton *b = [UIButton buttonWithConfiguration:cfg primaryAction:nil];
+    b.translatesAutoresizingMaskIntoConstraints = NO;
+    b.tag = tag;
+    [b addTarget:self action:@selector(tabTapped:) forControlEvents:UIControlEventTouchUpInside];
+
+    UIView *line = [UIView new];
+    line.translatesAutoresizingMaskIntoConstraints = NO;
+    line.backgroundColor = [self steamBlue];
+    [b addSubview:line];
     [NSLayoutConstraint activateConstraints:@[
-        [stStack.topAnchor constraintEqualToAnchor:statusCard.topAnchor constant:14],
-        [stStack.leadingAnchor constraintEqualToAnchor:statusCard.leadingAnchor constant:16],
-        [stStack.trailingAnchor constraintEqualToAnchor:statusCard.trailingAnchor constant:-16],
-        [stStack.bottomAnchor constraintEqualToAnchor:statusCard.bottomAnchor constant:-14],
+        [line.leadingAnchor constraintEqualToAnchor:b.leadingAnchor],
+        [line.trailingAnchor constraintEqualToAnchor:b.trailingAnchor],
+        [line.bottomAnchor constraintEqualToAnchor:b.bottomAnchor],
+        [line.heightAnchor constraintEqualToConstant:2],
     ]];
-    UIImageView *gi = nil, *li = nil, *pi = nil;
-    UILabel *gs = nil, *ls = nil, *ps = nil;
-    [stStack addArrangedSubview:[self makeStatusRowWithTitle:@"Portal 2 Game Files" iconOut:&gi statusOut:&gs]];
-    [stStack addArrangedSubview:[self makeStatusRowWithTitle:@"Steam Linux Build (Depot 661)" iconOut:&li statusOut:&ls]];
-    [stStack addArrangedSubview:[self makeStatusRowWithTitle:@"Prepared Runtime Modules" iconOut:&pi statusOut:&ps]];
-    self.gameIcon = gi; self.gameStatusLbl = gs;
-    self.linuxIcon = li; self.linuxStatusLbl = ls;
-    self.prepIcon = pi; self.prepStatusLbl = ps;
-    [self.stack addArrangedSubview:statusCard];
+    *lineOut = line;
+    return b;
+}
 
-    // 2. Steam Login & Automatic Download Card
-    UIView *steamCard = [self makeCard];
-    UIStackView *smStack = [UIStackView new];
-    smStack.translatesAutoresizingMaskIntoConstraints = NO;
-    smStack.axis = UILayoutConstraintAxisVertical;
-    smStack.spacing = 12;
-    [steamCard addSubview:smStack];
+- (void)buildRightColumn {
+    UIView *panel = [self makePanel];
+    UIStackView *ps = [UIStackView new];
+    ps.translatesAutoresizingMaskIntoConstraints = NO;
+    ps.axis = UILayoutConstraintAxisVertical;
+    ps.spacing = 16;
+    [panel addSubview:ps];
     [NSLayoutConstraint activateConstraints:@[
-        [smStack.topAnchor constraintEqualToAnchor:steamCard.topAnchor constant:16],
-        [smStack.leadingAnchor constraintEqualToAnchor:steamCard.leadingAnchor constant:16],
-        [smStack.trailingAnchor constraintEqualToAnchor:steamCard.trailingAnchor constant:-16],
-        [smStack.bottomAnchor constraintEqualToAnchor:steamCard.bottomAnchor constant:-16],
+        [ps.topAnchor constraintEqualToAnchor:panel.topAnchor constant:6],
+        [ps.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:22],
+        [ps.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-22],
+        [ps.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor constant:-22],
     ]];
 
-    UILabel *smTitle = [UILabel new];
-    smTitle.text = @"Option 1 · Sign in with Steam";
-    smTitle.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
-    smTitle.textColor = UIColor.whiteColor;
-    [smStack addArrangedSubview:smTitle];
+    UIView *l0 = nil, *l1 = nil;
+    self.tabSteamBtn = [self makeTabButton:@"Steam" tag:0 lineOut:&l0];
+    self.tabImportBtn = [self makeTabButton:@"Files" tag:1 lineOut:&l1];
+    self.tabSteamLine = l0;
+    self.tabImportLine = l1;
 
-    UILabel *smDesc = [UILabel new];
-    smDesc.text = @"Verifies Portal 2 in your Steam library and downloads the game + Linux build straight to your device. Credentials go directly to Steam and are never stored.";
-    smDesc.font = [UIFont systemFontOfSize:13];
-    smDesc.textColor = [UIColor colorWithWhite:0.70 alpha:1.0];
-    smDesc.numberOfLines = 0;
-    [smStack addArrangedSubview:smDesc];
+    UIStackView *tabs = [[UIStackView alloc] initWithArrangedSubviews:@[self.tabSteamBtn, self.tabImportBtn]];
+    tabs.axis = UILayoutConstraintAxisHorizontal;
+    tabs.distribution = UIStackViewDistributionFillEqually;
 
-    self.userField = [self makeFieldWithPlaceholder:@"Steam Username" secure:NO];
+    UIView *tabSep = [UIView new];
+    tabSep.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.07];
+    [tabSep.heightAnchor constraintEqualToConstant:1].active = YES;
+
+    UIStackView *tabWrap = [[UIStackView alloc] initWithArrangedSubviews:@[tabs, tabSep]];
+    tabWrap.axis = UILayoutConstraintAxisVertical;
+    [ps addArrangedSubview:tabWrap];
+
+    // --- Tab 0: Steam Login ---
+    self.steamPane = [UIView new];
+    UIStackView *sp = [UIStackView new];
+    sp.translatesAutoresizingMaskIntoConstraints = NO;
+    sp.axis = UILayoutConstraintAxisVertical;
+    sp.spacing = 14;
+    [self.steamPane addSubview:sp];
+    [NSLayoutConstraint activateConstraints:@[
+        [sp.topAnchor constraintEqualToAnchor:self.steamPane.topAnchor],
+        [sp.leadingAnchor constraintEqualToAnchor:self.steamPane.leadingAnchor],
+        [sp.trailingAnchor constraintEqualToAnchor:self.steamPane.trailingAnchor],
+        [sp.bottomAnchor constraintEqualToAnchor:self.steamPane.bottomAnchor],
+    ]];
+
+    UIStackView *uGrp = [UIStackView new];
+    uGrp.axis = UILayoutConstraintAxisVertical;
+    uGrp.spacing = 6;
+    self.userField = [self makeSteamFieldWithPlaceholder:@"" secure:NO];
     self.userField.returnKeyType = UIReturnKeyNext;
-    self.passField = [self makeFieldWithPlaceholder:@"Steam Password" secure:YES];
-    self.passField.returnKeyType = UIReturnKeyGo;
-    self.steamBtn = [self makeButtonWithTitle:@"Sign in & Download Portal 2"
-                                       symbol:@"arrow.down.circle.fill"
-                                           bg:[self apertureCyan]
-                                       action:@selector(steamSignInTapped)];
-    [smStack addArrangedSubview:self.userField];
-    [smStack addArrangedSubview:self.passField];
-    [smStack addArrangedSubview:self.steamBtn];
+    [uGrp addArrangedSubview:[self makeFieldLabel:@"Sign in with account name" blue:YES]];
+    [uGrp addArrangedSubview:self.userField];
+    [sp addArrangedSubview:uGrp];
 
-    // Inline Steam Guard verification box (hidden until requested)
+    UIStackView *pGrp = [UIStackView new];
+    pGrp.axis = UILayoutConstraintAxisVertical;
+    pGrp.spacing = 6;
+    self.passField = [self makeSteamFieldWithPlaceholder:@"" secure:YES];
+    self.passField.returnKeyType = UIReturnKeyGo;
+    self.pwEyeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.pwEyeBtn.frame = CGRectMake(0, 0, 38, 44);
+    self.pwEyeBtn.tintColor = [UIColor colorWithWhite:0.62 alpha:1.0];
+    UIImageSymbolConfiguration *eyeCfg = [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightMedium];
+    [self.pwEyeBtn setImage:[UIImage systemImageNamed:@"eye" withConfiguration:eyeCfg] forState:UIControlStateNormal];
+    [self.pwEyeBtn addTarget:self action:@selector(togglePasswordVisibility) forControlEvents:UIControlEventTouchUpInside];
+    self.passField.rightView = self.pwEyeBtn;
+    self.passField.rightViewMode = UITextFieldViewModeAlways;
+    [pGrp addArrangedSubview:[self makeFieldLabel:@"Password" blue:NO]];
+    [pGrp addArrangedSubview:self.passField];
+    [sp addArrangedSubview:pGrp];
+
+    self.steamBtn = [P2SteamActionButton buttonWithTitle:@"Sign in"
+                                                  symbol:nil
+                                                  colors:@[[self steamCyan], [self steamBlueEnd]]
+                                                  target:self
+                                                  action:@selector(steamSignInTapped)];
+    [sp addArrangedSubview:self.steamBtn];
+
+    // Steam Guard inline box
     self.guardBox = [UIView new];
     self.guardBox.hidden = YES;
-    UIStackView *gStack = [UIStackView new];
-    gStack.translatesAutoresizingMaskIntoConstraints = NO;
-    gStack.axis = UILayoutConstraintAxisVertical;
-    gStack.spacing = 10;
-    [self.guardBox addSubview:gStack];
+    self.guardBox.backgroundColor = [UIColor colorWithRed:0.12 green:0.15 blue:0.20 alpha:1.0];
+    self.guardBox.layer.cornerRadius = 6;
+    UIStackView *gs = [UIStackView new];
+    gs.translatesAutoresizingMaskIntoConstraints = NO;
+    gs.axis = UILayoutConstraintAxisVertical;
+    gs.spacing = 10;
+    [self.guardBox addSubview:gs];
     [NSLayoutConstraint activateConstraints:@[
-        [gStack.topAnchor constraintEqualToAnchor:self.guardBox.topAnchor constant:6],
-        [gStack.leadingAnchor constraintEqualToAnchor:self.guardBox.leadingAnchor],
-        [gStack.trailingAnchor constraintEqualToAnchor:self.guardBox.trailingAnchor],
-        [gStack.bottomAnchor constraintEqualToAnchor:self.guardBox.bottomAnchor],
+        [gs.topAnchor constraintEqualToAnchor:self.guardBox.topAnchor constant:12],
+        [gs.leadingAnchor constraintEqualToAnchor:self.guardBox.leadingAnchor constant:12],
+        [gs.trailingAnchor constraintEqualToAnchor:self.guardBox.trailingAnchor constant:-12],
+        [gs.bottomAnchor constraintEqualToAnchor:self.guardBox.bottomAnchor constant:-12],
     ]];
+    self.guardSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    self.guardSpinner.color = [self steamCyan];
     self.guardHintLbl = [UILabel new];
-    self.guardHintLbl.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-    self.guardHintLbl.textColor = [self apertureOrange];
+    self.guardHintLbl.font = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
+    self.guardHintLbl.textColor = [UIColor colorWithWhite:0.88 alpha:1.0];
     self.guardHintLbl.numberOfLines = 0;
-    self.guardCodeField = [self makeFieldWithPlaceholder:@"5-character Steam Guard code" secure:NO];
-    self.guardCodeField.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
-    self.guardVerifyBtn = [self makeButtonWithTitle:@"Verify Steam Guard Code"
-                                             symbol:@"lock.shield.fill"
-                                                 bg:[self apertureOrange]
-                                             action:@selector(verifyGuardCodeTapped)];
-    [gStack addArrangedSubview:self.guardHintLbl];
-    [gStack addArrangedSubview:self.guardCodeField];
-    [gStack addArrangedSubview:self.guardVerifyBtn];
-    [smStack addArrangedSubview:self.guardBox];
-    [self.stack addArrangedSubview:steamCard];
+    UIStackView *gRow = [[UIStackView alloc] initWithArrangedSubviews:@[self.guardSpinner, self.guardHintLbl]];
+    gRow.axis = UILayoutConstraintAxisHorizontal;
+    gRow.alignment = UIStackViewAlignmentCenter;
+    gRow.spacing = 8;
+    [gs addArrangedSubview:gRow];
 
-    // 3. Progress Card (hidden until downloading or importing)
-    self.progressCard = [self makeCard];
-    self.progressCard.hidden = YES;
-    UIStackView *prStack = [UIStackView new];
-    prStack.translatesAutoresizingMaskIntoConstraints = NO;
-    prStack.axis = UILayoutConstraintAxisVertical;
-    prStack.spacing = 8;
-    [self.progressCard addSubview:prStack];
+    self.guardCodeField = [self makeSteamFieldWithPlaceholder:@"Enter 5-character code" secure:NO];
+    self.guardCodeField.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
+    self.guardCodeField.font = [UIFont monospacedSystemFontOfSize:17 weight:UIFontWeightSemibold];
+    self.guardCodeField.textAlignment = NSTextAlignmentCenter;
+    self.guardCodeField.leftView = nil;
+    self.guardCodeField.leftViewMode = UITextFieldViewModeNever;
+    [gs addArrangedSubview:self.guardCodeField];
+
+    self.guardVerifyBtn = [P2SteamActionButton buttonWithTitle:@"Confirm Code"
+                                                        symbol:nil
+                                                        colors:@[[self steamCyan], [self steamBlueEnd]]
+                                                        target:self
+                                                        action:@selector(verifyGuardCodeTapped)];
+    [gs addArrangedSubview:self.guardVerifyBtn];
+    [sp addArrangedSubview:self.guardBox];
+
+    [ps addArrangedSubview:self.steamPane];
+
+    // --- Tab 1: Import Files ---
+    self.importPane = [UIView new];
+    self.importPane.hidden = YES;
+    UIStackView *ip = [UIStackView new];
+    ip.translatesAutoresizingMaskIntoConstraints = NO;
+    ip.axis = UILayoutConstraintAxisVertical;
+    ip.spacing = 12;
+    [self.importPane addSubview:ip];
     [NSLayoutConstraint activateConstraints:@[
-        [prStack.topAnchor constraintEqualToAnchor:self.progressCard.topAnchor constant:14],
-        [prStack.leadingAnchor constraintEqualToAnchor:self.progressCard.leadingAnchor constant:16],
-        [prStack.trailingAnchor constraintEqualToAnchor:self.progressCard.trailingAnchor constant:-16],
-        [prStack.bottomAnchor constraintEqualToAnchor:self.progressCard.bottomAnchor constant:-14],
+        [ip.topAnchor constraintEqualToAnchor:self.importPane.topAnchor],
+        [ip.leadingAnchor constraintEqualToAnchor:self.importPane.leadingAnchor],
+        [ip.trailingAnchor constraintEqualToAnchor:self.importPane.trailingAnchor],
+        [ip.bottomAnchor constraintEqualToAnchor:self.importPane.bottomAnchor],
     ]];
+
+    UILabel *impCopy = [UILabel new];
+    impCopy.text = @"Select your Portal 2 folder or Steam Linux build (depot 661) from Files. On Windows or Mac, fetch the Linux build in the Steam console:";
+    impCopy.font = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
+    impCopy.textColor = [UIColor colorWithRed:0.74 green:0.79 blue:0.85 alpha:1.0];
+    impCopy.numberOfLines = 0;
+    [ip addArrangedSubview:impCopy];
+
+    // Useful copyable command row
+    UIView *cmdRow = [UIView new];
+    cmdRow.backgroundColor = [UIColor colorWithRed:0.13 green:0.15 blue:0.19 alpha:1.0];
+    cmdRow.layer.cornerRadius = 4;
+    UILabel *cmdLbl = [UILabel new];
+    cmdLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    cmdLbl.text = @"download_depot 620 661";
+    cmdLbl.font = [UIFont monospacedSystemFontOfSize:11.5 weight:UIFontWeightMedium];
+    cmdLbl.adjustsFontSizeToFitWidth = YES;
+    cmdLbl.minimumScaleFactor = 0.8;
+    cmdLbl.textColor = [UIColor colorWithRed:0.65 green:0.86 blue:1.0 alpha:1.0];
+
+    self.cmdCopyBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.cmdCopyBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.cmdCopyBtn setTitle:@"Copy" forState:UIControlStateNormal];
+    self.cmdCopyBtn.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    self.cmdCopyBtn.tintColor = [self steamBlue];
+    [self.cmdCopyBtn addTarget:self action:@selector(copyDepotCommandTapped) forControlEvents:UIControlEventTouchUpInside];
+
+    [cmdRow addSubview:cmdLbl];
+    [cmdRow addSubview:self.cmdCopyBtn];
+    [NSLayoutConstraint activateConstraints:@[
+        [cmdLbl.leadingAnchor constraintEqualToAnchor:cmdRow.leadingAnchor constant:12],
+        [cmdLbl.topAnchor constraintEqualToAnchor:cmdRow.topAnchor constant:10],
+        [cmdLbl.bottomAnchor constraintEqualToAnchor:cmdRow.bottomAnchor constant:-10],
+        [self.cmdCopyBtn.trailingAnchor constraintEqualToAnchor:cmdRow.trailingAnchor constant:-12],
+        [self.cmdCopyBtn.centerYAnchor constraintEqualToAnchor:cmdRow.centerYAnchor],
+        [self.cmdCopyBtn.leadingAnchor constraintGreaterThanOrEqualToAnchor:cmdLbl.trailingAnchor constant:8],
+    ]];
+    [ip addArrangedSubview:cmdRow];
+
+    self.importBtn = [P2SteamActionButton buttonWithTitle:@"Choose Folder from Files"
+                                                   symbol:nil
+                                                   colors:@[[self steamCyan], [self steamBlueEnd]]
+                                                   target:self
+                                                   action:@selector(importFolderTapped)];
+    [ip addArrangedSubview:self.importBtn];
+
+    self.refreshBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.refreshBtn setTitle:@"Rescan Files Folder" forState:UIControlStateNormal];
+    self.refreshBtn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    self.refreshBtn.tintColor = [self steamMuted];
+    [self.refreshBtn addTarget:self action:@selector(refreshTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.refreshBtn.heightAnchor constraintEqualToConstant:34].active = YES;
+    [ip addArrangedSubview:self.refreshBtn];
+
+    [ps addArrangedSubview:self.importPane];
+    [self.rightCol addArrangedSubview:panel];
+
+    // --- Steam Downloads Progress Panel ---
+    self.progressCard = [self makePanel];
+    self.progressCard.hidden = YES;
+    UIStackView *pr = [UIStackView new];
+    pr.translatesAutoresizingMaskIntoConstraints = NO;
+    pr.axis = UILayoutConstraintAxisVertical;
+    pr.spacing = 8;
+    [self.progressCard addSubview:pr];
+    [NSLayoutConstraint activateConstraints:@[
+        [pr.topAnchor constraintEqualToAnchor:self.progressCard.topAnchor constant:14],
+        [pr.leadingAnchor constraintEqualToAnchor:self.progressCard.leadingAnchor constant:18],
+        [pr.trailingAnchor constraintEqualToAnchor:self.progressCard.trailingAnchor constant:-18],
+        [pr.bottomAnchor constraintEqualToAnchor:self.progressCard.bottomAnchor constant:-14],
+    ]];
+
     self.progressStageLbl = [UILabel new];
-    self.progressStageLbl.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    self.progressStageLbl.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     self.progressStageLbl.textColor = UIColor.whiteColor;
+    self.progressPctLbl = [UILabel new];
+    self.progressPctLbl.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightSemibold];
+    self.progressPctLbl.textColor = [self steamBlue];
+    self.progressPctLbl.textAlignment = NSTextAlignmentRight;
+    [self.progressPctLbl setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *prTop = [[UIStackView alloc] initWithArrangedSubviews:@[self.progressStageLbl, self.progressPctLbl]];
+    prTop.axis = UILayoutConstraintAxisHorizontal;
+    [pr addArrangedSubview:prTop];
+
+    self.progressBar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    self.progressBar.progressTintColor = [self steamBlue];
+    self.progressBar.trackTintColor = [UIColor colorWithWhite:1.0 alpha:0.10];
+    self.progressBar.layer.cornerRadius = 2;
+    self.progressBar.clipsToBounds = YES;
+    [self.progressBar.heightAnchor constraintEqualToConstant:4].active = YES;
+    [pr addArrangedSubview:self.progressBar];
+
     self.progressDetailLbl = [UILabel new];
     self.progressDetailLbl.font = [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightRegular];
-    self.progressDetailLbl.textColor = [UIColor colorWithWhite:0.72 alpha:1.0];
+    self.progressDetailLbl.textColor = [self steamMuted];
     self.progressDetailLbl.numberOfLines = 2;
-    self.progressBar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-    self.progressBar.tintColor = [self apertureCyan];
-    self.progressBar.trackTintColor = [UIColor colorWithWhite:1.0 alpha:0.12];
-    self.cancelBtn = [self makeButtonWithTitle:@"Cancel"
-                                        symbol:@"xmark.circle"
-                                            bg:[UIColor colorWithRed:0.35 green:0.14 blue:0.15 alpha:1.0]
-                                        action:@selector(cancelOperationTapped)];
-    [prStack addArrangedSubview:self.progressStageLbl];
-    [prStack addArrangedSubview:self.progressDetailLbl];
-    [prStack addArrangedSubview:self.progressBar];
-    [prStack addArrangedSubview:self.cancelBtn];
-    [self.stack addArrangedSubview:self.progressCard];
+    [pr addArrangedSubview:self.progressDetailLbl];
 
-    // Inline error / info banner
+    self.cancelBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.cancelBtn setTitle:@"Cancel" forState:UIControlStateNormal];
+    self.cancelBtn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    self.cancelBtn.tintColor = [UIColor colorWithRed:0.95 green:0.42 blue:0.40 alpha:1.0];
+    self.cancelBtn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+    [self.cancelBtn addTarget:self action:@selector(cancelOperationTapped) forControlEvents:UIControlEventTouchUpInside];
+    [pr addArrangedSubview:self.cancelBtn];
+
+    [self.rightCol addArrangedSubview:self.progressCard];
+
+    // Quiet inline status/error line
     self.messageLbl = [UILabel new];
     self.messageLbl.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-    self.messageLbl.textColor = [UIColor colorWithRed:1.0 green:0.45 blue:0.38 alpha:1.0];
     self.messageLbl.numberOfLines = 0;
     self.messageLbl.hidden = YES;
-    [self.stack addArrangedSubview:self.messageLbl];
+    [self.rightCol addArrangedSubview:self.messageLbl];
+}
 
-    // 4. Import from Files Card
-    UIView *impCard = [self makeCard];
-    UIStackView *imStack = [UIStackView new];
-    imStack.translatesAutoresizingMaskIntoConstraints = NO;
-    imStack.axis = UILayoutConstraintAxisVertical;
-    imStack.spacing = 10;
-    [impCard addSubview:imStack];
-    [NSLayoutConstraint activateConstraints:@[
-        [imStack.topAnchor constraintEqualToAnchor:impCard.topAnchor constant:16],
-        [imStack.leadingAnchor constraintEqualToAnchor:impCard.leadingAnchor constant:16],
-        [imStack.trailingAnchor constraintEqualToAnchor:impCard.trailingAnchor constant:-16],
-        [imStack.bottomAnchor constraintEqualToAnchor:impCard.bottomAnchor constant:-16],
-    ]];
-    UILabel *imTitle = [UILabel new];
-    imTitle.text = @"Option 2 · Import from Files";
-    imTitle.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
-    imTitle.textColor = UIColor.whiteColor;
-    UILabel *imDesc = [UILabel new];
-    imDesc.text = @"Already copied your Portal 2 game folder and Steam Linux build (depot 661) onto your iPhone, iCloud Drive, or USB drive? Pick the folder here — Portal 2 prepares its runtime modules automatically on-device.";
-    imDesc.font = [UIFont systemFontOfSize:13];
-    imDesc.textColor = [UIColor colorWithWhite:0.70 alpha:1.0];
-    imDesc.numberOfLines = 0;
-    self.importBtn = [self makeButtonWithTitle:@"Import Game Folder from Files"
-                                        symbol:@"folder.badge.plus"
-                                            bg:[UIColor colorWithWhite:0.20 alpha:1.0]
-                                        action:@selector(importFolderTapped)];
-    [imStack addArrangedSubview:imTitle];
-    [imStack addArrangedSubview:imDesc];
-    [imStack addArrangedSubview:self.importBtn];
-    [self.stack addArrangedSubview:impCard];
+// ---- Interactions ----
 
-    // 5. Bottom Launch / Refresh row
-    self.launchBtn = [self makeButtonWithTitle:[NSString stringWithFormat:@"Launch %@", self.appName ?: @"Portal 2"]
-                                        symbol:@"play.fill"
-                                            bg:[UIColor colorWithRed:0.14 green:0.65 blue:0.35 alpha:1.0]
-                                        action:@selector(launchTapped)];
-    [self.stack addArrangedSubview:self.launchBtn];
+- (void)tabTapped:(UIButton *)sender {
+    [self.view endEditing:YES];
+    [self selectTab:sender.tag animated:YES];
+}
 
-    UIButton *refreshBtn = [self makeButtonWithTitle:@"Check Files Folder Again"
-                                              symbol:@"arrow.clockwise"
-                                                  bg:[UIColor colorWithWhite:0.14 alpha:1.0]
-                                              action:@selector(refreshTapped)];
-    [self.stack addArrangedSubview:refreshBtn];
+- (void)selectTab:(NSInteger)idx animated:(BOOL)animated {
+    self.activeTab = idx;
+    BOOL isSteam = (idx == 0);
+    void (^apply)(void) = ^{
+        self.steamPane.hidden = !isSteam;
+        self.importPane.hidden = isSteam;
+        self.tabSteamLine.alpha = isSteam ? 1.0 : 0.0;
+        self.tabImportLine.alpha = isSteam ? 0.0 : 1.0;
+        self.tabSteamBtn.tintColor = isSteam ? UIColor.whiteColor : [self steamMuted];
+        self.tabImportBtn.tintColor = isSteam ? [self steamMuted] : UIColor.whiteColor;
+    };
+    if (animated) [UIView animateWithDuration:0.15 animations:apply];
+    else apply();
+}
 
-    [self refreshStatusAndAutoPrep:YES];
+- (void)copyDepotCommandTapped {
+    UIPasteboard.generalPasteboard.string = @"download_depot 620 661";
+    [self.cmdCopyBtn setTitle:@"Copied" forState:UIControlStateNormal];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self.cmdCopyBtn setTitle:@"Copy" forState:UIControlStateNormal];
+    });
+}
+
+- (void)togglePasswordVisibility {
+    self.passField.secureTextEntry = !self.passField.secureTextEntry;
+    NSString *img = self.passField.secureTextEntry ? @"eye" : @"eye.slash";
+    UIImageSymbolConfiguration *eyeCfg = [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightMedium];
+    [self.pwEyeBtn setImage:[UIImage systemImageNamed:img withConfiguration:eyeCfg] forState:UIControlStateNormal];
+}
+
+- (void)textFieldDidBeginEditing:(UITextField *)tf {
+    tf.layer.borderColor = [self steamBlue].CGColor;
+}
+
+- (void)textFieldDidEndEditing:(UITextField *)tf {
+    tf.layer.borderColor = UIColor.clearColor.CGColor;
 }
 
 - (void)endEditingTap { [self.view endEditing:YES]; }
@@ -490,8 +937,8 @@ static NSString *fmt_bytes(uint64_t b) {
     }
     self.messageLbl.text = msg;
     self.messageLbl.textColor = isError
-        ? [UIColor colorWithRed:1.0 green:0.45 blue:0.38 alpha:1.0]
-        : [UIColor colorWithRed:0.35 green:0.88 blue:0.55 alpha:1.0];
+        ? [UIColor colorWithRed:0.95 green:0.44 blue:0.40 alpha:1.0]
+        : [UIColor colorWithRed:0.545 green:0.773 blue:0.247 alpha:1.0];
     self.messageLbl.hidden = NO;
 }
 
@@ -499,18 +946,11 @@ static NSString *fmt_bytes(uint64_t b) {
     self.busy = busy;
     self.steamBtn.enabled = !busy;
     self.importBtn.enabled = !busy;
+    self.refreshBtn.enabled = !busy;
     self.userField.enabled = !busy;
     self.passField.enabled = !busy;
     self.progressCard.hidden = !busy;
-}
-
-- (void)applyStatusIcon:(UIImageView *)iv label:(UILabel *)lbl ok:(BOOL)ok text:(NSString *)text {
-    iv.image = [UIImage systemImageNamed:ok ? @"checkmark.circle.fill" : @"circle.dashed"];
-    iv.tintColor = ok ? [UIColor colorWithRed:0.25 green:0.84 blue:0.45 alpha:1.0]
-                      : [UIColor colorWithWhite:0.45 alpha:1.0];
-    lbl.text = text;
-    lbl.textColor = ok ? [UIColor colorWithRed:0.45 green:0.90 blue:0.58 alpha:1.0]
-                       : [UIColor colorWithWhite:0.60 alpha:1.0];
+    if (!busy) [self.guardSpinner stopAnimating];
 }
 
 - (void)refreshStatusAndAutoPrep:(BOOL)autoPrep {
@@ -523,11 +963,11 @@ static NSString *fmt_bytes(uint64_t b) {
     BOOL hasLinux = has_portal2_linux_files(linuxDir);
     BOOL hasPrep = p2_elfprep_is_ready(gid, prepDir.fileSystemRepresentation) != 0;
 
-    // Auto-prepare Documents/prep/ on-device whenever Documents/linux/ is already present!
     if (autoPrep && hasLinux && !hasPrep && !self.busy) {
         [self setBusyState:YES];
-        self.progressStageLbl.text = @"Preparing Linux Runtime Modules...";
-        self.progressDetailLbl.text = @"Relocating Portal 2 Linux libraries on device";
+        self.progressStageLbl.text = @"Preparing Linux build...";
+        self.progressPctLbl.text = @"50%";
+        self.progressDetailLbl.text = @"Relocating Portal 2 Linux libraries";
         self.progressBar.progress = 0.5f;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             char err[512] = "";
@@ -541,7 +981,7 @@ static NSString *fmt_bytes(uint64_t b) {
                 if (rc != 0) {
                     [self showMessage:[NSString stringWithFormat:@"Could not prepare Linux modules: %@", errText] isError:YES];
                 } else {
-                    [self showMessage:@"Runtime modules prepared automatically on device." isError:NO];
+                    [self showMessage:@"Portal 2 is ready to play." isError:NO];
                 }
                 [self refreshStatusAndAutoPrep:NO];
             });
@@ -549,13 +989,11 @@ static NSString *fmt_bytes(uint64_t b) {
         return;
     }
 
-    [self applyStatusIcon:self.gameIcon label:self.gameStatusLbl ok:hasGame text:hasGame ? @"Ready" : @"Missing"];
-    [self applyStatusIcon:self.linuxIcon label:self.linuxStatusLbl ok:hasLinux text:hasLinux ? @"Ready" : @"Missing"];
-    [self applyStatusIcon:self.prepIcon label:self.prepStatusLbl ok:hasPrep text:hasPrep ? @"Ready" : (hasLinux ? @"Auto-preparing..." : @"Auto from Linux")];
+    [self.gameRow setReady:hasGame stateText:hasGame ? @"Ready" : @"Missing"];
+    [self.linuxRow setReady:(hasLinux && hasPrep) stateText:(hasLinux && hasPrep) ? @"Ready" : (hasLinux ? @"Preparing" : @"Missing")];
 
     BOOL allReady = hasGame && hasLinux && hasPrep;
     self.launchBtn.enabled = allReady && !self.busy;
-    self.launchBtn.alpha = allReady ? 1.0 : 0.45;
 }
 
 // ---- Steam Login Flow ----
@@ -566,7 +1004,8 @@ static NSString *fmt_bytes(uint64_t b) {
     self.guardBox.hidden = YES;
     [self setBusyState:YES];
     self.progressStageLbl.text = @"Signing in to Steam...";
-    self.progressDetailLbl.text = @"Encrypting credentials with Steam RSA key";
+    self.progressPctLbl.text = @"5%";
+    self.progressDetailLbl.text = @"Contacting Steam authentication servers";
     self.progressBar.progress = 0.05f;
 
     __weak typeof(self) weakSelf = self;
@@ -589,10 +1028,9 @@ static NSString *fmt_bytes(uint64_t b) {
         s.guardVerifyBtn.hidden = !ch.acceptsCodeFallback;
         s.guardBox.hidden = NO;
         if (ch.mode == P2SteamGuardModeMobileApp) {
-            // Start polling right away so tapping Approve in Steam Mobile App completes automatically!
+            [s.guardSpinner startAnimating];
             [s pollAndDownload];
         } else {
-            // Wait for user to type the 5-character Email/Authenticator code
             [s setBusyState:NO];
             [s.guardCodeField becomeFirstResponder];
         }
@@ -603,8 +1041,10 @@ static NSString *fmt_bytes(uint64_t b) {
     [self.view endEditing:YES];
     [self showMessage:nil isError:NO];
     [self setBusyState:YES];
+    [self.guardSpinner startAnimating];
     self.progressStageLbl.text = @"Verifying Steam Guard...";
-    self.progressDetailLbl.text = @"Confirming 5-character code with Steam";
+    self.progressPctLbl.text = @"8%";
+    self.progressDetailLbl.text = @"Checking code with Steam";
     self.progressBar.progress = 0.08f;
 
     __weak typeof(self) weakSelf = self;
@@ -622,8 +1062,9 @@ static NSString *fmt_bytes(uint64_t b) {
 
 - (void)pollAndDownload {
     [self setBusyState:YES];
-    self.progressStageLbl.text = @"Waiting for Steam confirmation...";
-    self.progressDetailLbl.text = @"Approve in Steam Mobile App or wait a moment";
+    self.progressStageLbl.text = @"Waiting for Steam Guard...";
+    self.progressPctLbl.text = @"10%";
+    self.progressDetailLbl.text = @"Approve in the Steam Mobile App";
 
     __weak typeof(self) weakSelf = self;
     [self.steamClient pollUntilAuthenticatedWithStatus:^(NSString *status) {
@@ -636,6 +1077,7 @@ static NSString *fmt_bytes(uint64_t b) {
             [s showMessage:err.localizedDescription isError:YES];
             return;
         }
+        [s.guardSpinner stopAnimating];
         s.guardBox.hidden = YES;
         s.passField.text = @"";
         [s startSteamDownload];
@@ -651,6 +1093,7 @@ static NSString *fmt_bytes(uint64_t b) {
         __strong typeof(weakSelf) s = weakSelf;
         if (!s) return;
         s.progressStageLbl.text = p.stage;
+        s.progressPctLbl.text = [NSString stringWithFormat:@"%.0f%%", p.fraction * 100.0];
         if (p.bytesTotal > 0) {
             NSString *speed = p.bytesPerSecond > 1024 ? [NSString stringWithFormat:@" · %@/s", fmt_bytes((uint64_t)p.bytesPerSecond)] : @"";
             s.progressDetailLbl.text = [NSString stringWithFormat:@"%@ / %@%@\n%@",
@@ -667,7 +1110,7 @@ static NSString *fmt_bytes(uint64_t b) {
         if (err) {
             [s showMessage:err.localizedDescription isError:YES];
         } else {
-            [s showMessage:@"Portal 2 downloaded & verified! Tap Launch Portal 2 to play." isError:NO];
+            [s showMessage:@"Portal 2 downloaded and ready to play." isError:NO];
         }
     }];
 }
@@ -690,8 +1133,9 @@ static NSString *fmt_bytes(uint64_t b) {
 
     atomic_store(&_importCancelled, 0);
     [self setBusyState:YES];
-    self.progressStageLbl.text = @"Importing Portal 2 Files...";
-    self.progressDetailLbl.text = [NSString stringWithFormat:@"Inspecting %@", picked.lastPathComponent];
+    self.progressStageLbl.text = @"Importing Portal 2...";
+    self.progressPctLbl.text = @"5%";
+    self.progressDetailLbl.text = [NSString stringWithFormat:@"Scanning %@", picked.lastPathComponent];
     self.progressBar.progress = 0.05f;
 
     NSString *docs = self.documentsDir;
@@ -711,33 +1155,32 @@ static NSString *fmt_bytes(uint64_t b) {
         void (^report)(NSString *, NSString *, float) = ^(NSString *st, NSString *det, float prog) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.progressStageLbl.text = st;
+                self.progressPctLbl.text = [NSString stringWithFormat:@"%.0f%%", prog * 100.0f];
                 self.progressDetailLbl.text = det;
                 self.progressBar.progress = prog;
             });
         };
 
-        // Case 1: Companion Portal2-Data bundle (contains game/, linux/, and optionally prep/)
         BOOL hasSubGame = has_portal2_game_files([src stringByAppendingPathComponent:@"game"]);
         BOOL hasSubLinux = has_portal2_linux_files([src stringByAppendingPathComponent:@"linux"]);
         BOOL hasSubPrep = p2_elfprep_is_ready(gid, [src stringByAppendingPathComponent:@"prep"].fileSystemRepresentation) != 0;
 
         if (hasSubGame || hasSubLinux || hasSubPrep) {
             if (hasSubGame) {
-                report(@"Importing Portal 2 Game Files...", @"Copying game/", 0.15f);
+                report(@"Importing game files...", @"Copying game/", 0.15f);
                 importedGame = copy_tree_with_progress([src stringByAppendingPathComponent:@"game"], gameDst, &self->_importCancelled,
-                                                       ^(NSString *f, uint64_t b) { report(@"Importing Portal 2 Game Files...", [NSString stringWithFormat:@"%@ (%@)", f, fmt_bytes(b)], 0.45f); });
+                                                       ^(NSString *f, uint64_t b) { report(@"Importing game files...", [NSString stringWithFormat:@"%@ (%@)", f, fmt_bytes(b)], 0.45f); });
             }
             if (hasSubLinux && !atomic_load(&self->_importCancelled)) {
-                report(@"Importing Steam Linux Build...", @"Copying linux/", 0.72f);
+                report(@"Importing Linux build...", @"Copying linux/", 0.72f);
                 importedLinux = copy_tree_with_progress([src stringByAppendingPathComponent:@"linux"], linuxDst, &self->_importCancelled,
-                                                        ^(NSString *f, uint64_t b) { report(@"Importing Steam Linux Build...", [NSString stringWithFormat:@"%@ (%@)", f, fmt_bytes(b)], 0.82f); });
+                                                        ^(NSString *f, uint64_t b) { report(@"Importing Linux build...", [NSString stringWithFormat:@"%@ (%@)", f, fmt_bytes(b)], 0.82f); });
             }
             if (hasSubPrep && !atomic_load(&self->_importCancelled)) {
-                report(@"Importing Runtime Modules...", @"Copying prep/", 0.90f);
+                report(@"Importing runtime modules...", @"Copying prep/", 0.90f);
                 importedPrep = copy_tree_with_progress([src stringByAppendingPathComponent:@"prep"], prepDst, &self->_importCancelled, nil);
             }
         } else {
-            // Case 2: Direct Portal 2 game install or combined Steam Linux install (portal2/ + portal2_linux)
             if (has_portal2_game_files(src)) {
                 NSArray<NSString *> *subtrees = @[@"portal2", @"portal2_dlc1", @"portal2_dlc2", @"platform", @"update", @"bin"];
                 [fm createDirectoryAtPath:gameDst withIntermediateDirectories:YES attributes:nil error:nil];
@@ -746,15 +1189,14 @@ static NSString *fmt_bytes(uint64_t b) {
                     NSString *sp = [src stringByAppendingPathComponent:sub];
                     if (!dir_exists(sp)) continue;
                     float frac = 0.10f + 0.60f * ((float)i / (float)subtrees.count);
-                    report(@"Importing Portal 2 Game Files...", [NSString stringWithFormat:@"Copying %@/", sub], frac);
+                    report(@"Importing game files...", [NSString stringWithFormat:@"Copying %@/", sub], frac);
                     copy_tree_with_progress(sp, [gameDst stringByAppendingPathComponent:sub], &self->_importCancelled,
-                                            ^(NSString *f, uint64_t b) { report(@"Importing Portal 2 Game Files...", [NSString stringWithFormat:@"%@/%@ (%@)", sub, f, fmt_bytes(b)], frac); });
+                                            ^(NSString *f, uint64_t b) { report(@"Importing game files...", [NSString stringWithFormat:@"%@/%@ (%@)", sub, f, fmt_bytes(b)], frac); });
                 }
                 importedGame = has_portal2_game_files(gameDst);
             }
-            // Case 3: Steam Linux depot 661 (standalone or inside combined Linux Portal 2 folder)
             if (has_portal2_linux_files(src) && !atomic_load(&self->_importCancelled)) {
-                report(@"Importing Steam Linux Build...", @"Copying portal2_linux & linux32 libraries", 0.78f);
+                report(@"Importing Linux build...", @"Copying portal2_linux & linux32 libraries", 0.78f);
                 [fm createDirectoryAtPath:linuxDst withIntermediateDirectories:YES attributes:nil error:nil];
                 NSString *exeSrc = [src stringByAppendingPathComponent:@"portal2_linux"];
                 NSString *exeDst = [linuxDst stringByAppendingPathComponent:@"portal2_linux"];
@@ -779,13 +1221,13 @@ static NSString *fmt_bytes(uint64_t b) {
         if (atomic_load(&self->_importCancelled)) {
             errMsg = @"Import cancelled.";
         } else if (!importedGame && !importedLinux && !importedPrep) {
-            errMsg = @"That folder didn't contain Portal 2 game files (portal2/pak01_dir.vpk) or the Steam Linux build (portal2_linux + bin/linux32/libtier0.so).";
+            errMsg = @"No Portal 2 game files (portal2/pak01_dir.vpk) or Linux build (portal2_linux) found in that folder.";
         } else if (has_portal2_linux_files(linuxDst) && !p2_elfprep_is_ready(gid, prepDst.fileSystemRepresentation)) {
-            report(@"Preparing Runtime Modules...", @"Relocating Linux binaries on device", 0.94f);
+            report(@"Preparing Linux build...", @"Relocating Portal 2 libraries", 0.94f);
             char perr[512] = "";
             if (p2_elfprep_prepare(gid, linuxDst.fileSystemRepresentation, prepDst.fileSystemRepresentation,
                                    NULL, NULL, perr, sizeof(perr)) != 0) {
-                errMsg = [NSString stringWithFormat:@"Linux build imported, but module prep failed: %s", perr[0] ? perr : "unknown error"];
+                errMsg = [NSString stringWithFormat:@"Linux build imported, but preparation failed: %s", perr[0] ? perr : "unknown error"];
             } else {
                 importedPrep = YES;
             }
@@ -802,11 +1244,11 @@ static NSString *fmt_bytes(uint64_t b) {
                 [self showMessage:errMsg isError:YES];
             } else if (has_portal2_game_files(gameDst) && has_portal2_linux_files(linuxDst) &&
                        p2_elfprep_is_ready(gid, prepDst.fileSystemRepresentation)) {
-                [self showMessage:@"All Portal 2 files imported and prepared! Tap Launch Portal 2 to play." isError:NO];
+                [self showMessage:@"Portal 2 imported and ready to play." isError:NO];
             } else if (importedGame && !has_portal2_linux_files(linuxDst)) {
-                [self showMessage:@"Portal 2 game files imported! Now import your Steam Linux build folder (depot 661) or sign in with Steam." isError:NO];
+                [self showMessage:@"Game files imported. Next, import your Steam Linux build (depot 661)." isError:NO];
             } else if (importedLinux && !has_portal2_game_files(gameDst)) {
-                [self showMessage:@"Steam Linux build imported & prepared! Now import your Portal 2 game folder." isError:NO];
+                [self showMessage:@"Linux build imported. Next, import your Portal 2 game folder." isError:NO];
             }
         });
     });
@@ -834,8 +1276,6 @@ static NSString *fmt_bytes(uint64_t b) {
 @end
 
 // ---- C Bridge entrypoints ----
-
-extern UIWindow *p2_scene_bootstrap_window(void); // scene_ios.m
 
 void rt_ios_present_game_setup_blocking(const char *app_name,
                                         const char *game_id,
