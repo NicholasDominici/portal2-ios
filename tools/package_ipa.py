@@ -61,20 +61,36 @@ def package(app: Path, output: Path, require_unsigned: bool = False) -> tuple[Pa
     if require_unsigned and (app / '_CodeSignature').exists():
         raise ValueError('Unsigned IPA must not contain _CodeSignature')
 
+    dirs = [p for p in entries if p.is_dir()]
     files = [p for p in entries if p.is_file()]
+    exe_path = (app / executable).resolve()
+    if not (stat.S_IMODE(exe_path.stat().st_mode) & 0o111):
+        exe_path.chmod(0o755)
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists():
         output.unlink()
 
     # Standard ZIP32 (allowZip64=False) ensures compatibility with AltStore & SideStore.
+    # Include explicit directory entries and full POSIX file-type bits (S_IFDIR / S_IFREG)
+    # so Apple's ditto / BOMCopier and sideloaders preserve +x on CFBundleExecutable.
     with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_DEFLATED, allowZip64=False) as archive:
+        app_mtime = zipfile.ZipInfo.from_file(app, f'Payload/{app.name}/').date_time
+        for dir_arcname in ['Payload/', f'Payload/{app.name}/'] + [
+            f'{(Path("Payload") / app.name / d.relative_to(app)).as_posix()}/' for d in dirs
+        ]:
+            dzi = zipfile.ZipInfo(dir_arcname, date_time=app_mtime)
+            dzi.create_system = 3
+            dzi.compress_type = zipfile.ZIP_STORED
+            dzi.external_attr = ((stat.S_IFDIR | 0o755) << 16) | 0x10
+            archive.writestr(dzi, b'')
         for path in files:
-            arcname = str(Path('Payload') / app.name / path.relative_to(app))
-            zi = zipfile.ZipInfo(arcname)
+            arcname = (Path('Payload') / app.name / path.relative_to(app)).as_posix()
+            zi = zipfile.ZipInfo.from_file(path, arcname)
             st = path.stat()
+            zi.create_system = 3
             zi.compress_type = zipfile.ZIP_DEFLATED
-            zi.external_attr = (stat.S_IMODE(st.st_mode) & 0xFFFF) << 16
+            zi.external_attr = ((stat.S_IFREG | stat.S_IMODE(st.st_mode)) & 0xFFFF) << 16
             archive.writestr(zi, path.read_bytes())
 
     digest = hashlib.sha256(output.read_bytes()).hexdigest()

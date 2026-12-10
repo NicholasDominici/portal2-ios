@@ -3,6 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleExecutable</key><string>@EXECUTABLE@</string>
     <key>CFBundleIdentifier</key><string>@IDENTIFIER@</string>
     <key>CFBundleName</key><string>@NAME@</string>
@@ -14,6 +15,7 @@
     <key>CFBundleSupportedPlatforms</key><array><string>@PLATFORM@</string></array>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>MinimumOSVersion</key><string>17.0</string>
+    <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
     <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
     <key>UIRequiresFullScreen</key><true/>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>

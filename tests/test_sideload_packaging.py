@@ -5,6 +5,7 @@ import hashlib
 from pathlib import Path
 import plistlib
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -74,10 +75,22 @@ class SideloadPackagingTests(unittest.TestCase):
             self.assertEqual(sha_file.read_text(), f'{digest}  {ipa.name}\n')
             with zipfile.ZipFile(ipa) as zf:
                 names = set(zf.namelist())
+                self.assertIn('Payload/', names)
+                self.assertIn('Payload/Portal2.app/', names)
                 self.assertIn('Payload/Portal2.app/Info.plist', names)
                 self.assertIn('Payload/Portal2.app/Portal2', names)
                 info = zf.getinfo('Payload/Portal2.app/Portal2')
-                self.assertTrue((info.external_attr >> 16) & 0o100)
+                mode = info.external_attr >> 16
+                self.assertEqual(stat.S_IFMT(mode), stat.S_IFREG)
+                self.assertTrue(mode & 0o100)
+                dir_info = zf.getinfo('Payload/Portal2.app/')
+                self.assertEqual(stat.S_IFMT(dir_info.external_attr >> 16), stat.S_IFDIR)
+
+            if sys.platform == 'darwin' and shutil.which('ditto'):
+                extracted = tmp / 'extracted'
+                subprocess.run(['ditto', '-xk', str(ipa), str(extracted)], check=True)
+                exe_mode = stat.S_IMODE((extracted / 'Payload/Portal2.app/Portal2').stat().st_mode)
+                self.assertTrue(exe_mode & 0o111, f'ditto dropped execute bit: {oct(exe_mode)}')
 
             # Reject signing material when --require-unsigned is requested.
             (app / 'embedded.mobileprovision').write_bytes(b'profile')

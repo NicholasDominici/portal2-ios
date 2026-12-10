@@ -101,6 +101,8 @@ def main():
     # (écran annoncé à 667×375 points, bandes noires). L'app reste utilisable ailleurs.
     sdk_version = subprocess.run(['xcrun', '--sdk', target['sdk'], '--show-sdk-version'], check=True,
                                  capture_output=True, text=True).stdout.strip()
+    sdk_build = subprocess.run(['xcrun', '--sdk', target['sdk'], '--show-sdk-build-version'], check=True,
+                               capture_output=True, text=True).stdout.strip()
     if tuple(int(n) for n in sdk_version.split('.')[:2]) < (27, 1):
         print(f"attention : SDK {target['sdk']} {sdk_version} (< 27.1) : l'iPhone Duo affichera l'app dans un "
               "cadre de compatibilité ; Xcode 27.1 ou plus pour la prendre en charge.", file=sys.stderr)
@@ -147,12 +149,18 @@ def main():
             # sur l'iPhone Duo (1334×750 points, bandes noires). UIScene : runtime/ios/scene_ios.m.
             '-o', str(app / game['ios_executable'])]
     subprocess.run(link, check=True)
-    plist = (ROOT / 'ios/Info.plist.in').read_text()
+    plist_text = (ROOT / 'ios/Info.plist.in').read_text()
     resolved_bundle_id = args.bundle_id or bundle_id(game=game['name'])
     for key, value in dict(EXECUTABLE=game['ios_executable'], IDENTIFIER=resolved_bundle_id, NAME=game['ios_name'],
                            GAME=game['name'], PLATFORM=target['plist']).items():
-        plist = plist.replace(f'@{key}@', value)
-    (app / 'Info.plist').write_text(plist)
+        plist_text = plist_text.replace(f'@{key}@', value)
+    plist_data = plistlib.loads(plist_text.encode('utf-8'))
+    plist_data['DTPlatformName'] = target['sdk']
+    plist_data['DTPlatformVersion'] = sdk_version
+    plist_data['DTSDKName'] = f"{target['sdk']}{sdk_version}"
+    plist_data['DTSDKBuild'] = sdk_build
+    (app / 'Info.plist').write_bytes(plistlib.dumps(plist_data))
+    (app / 'PkgInfo').write_bytes(b'APPL????')
     # Page du jeu dans l'app Réglages d'iOS (lue par runtime/ios/settings.c).
     shutil.copytree(ROOT / 'ios/Settings.bundle', app / 'Settings.bundle', dirs_exist_ok=True)
     settings_for_game(app / 'Settings.bundle/Root.plist', game['name'])
@@ -161,7 +169,7 @@ def main():
     if args.target == 'sim':
         subprocess.run(['codesign', '-s', '-', '-f', str(app)], check=True)
     elif args.unsigned:
-        prepare_unsigned_app(app, game['ios_executable'])
+        prepare_unsigned_app(app, game['ios_executable'], identifier=resolved_bundle_id)
     else:
         subprocess.run([sys.executable, str(ROOT / 'ios/signing/sign.py'), str(app)], check=True)
     if args.ipa:
@@ -171,7 +179,7 @@ def main():
     print(f'rendu Metal : {d3d9metal}' if d3d9metal else 'rendu Metal : absent (OpenGL seulement, voir --d3d9metal)')
 
 
-def prepare_unsigned_app(app, executable_name):
+def prepare_unsigned_app(app, executable_name, identifier=None):
     """Strip any stale bundle signature/profile and ad-hoc sign only the Mach-O
     executable with com.apple.developer.kernel.increased-memory-limit so
     AltStore, SideStore, Sideloadly, and LiveContainer preserve it on re-sign."""
@@ -188,11 +196,15 @@ def prepare_unsigned_app(app, executable_name):
         staged_exe = tmp_dir / executable_name
         shutil.move(str(exe_path), str(staged_exe))
         try:
-            subprocess.run(['codesign', '--force', '--sign', '-', '--entitlements', str(ent_path),
-                            str(staged_exe)], check=True)
+            cmd = ['codesign', '--force', '--sign', '-', '--entitlements', str(ent_path)]
+            if identifier:
+                cmd += ['--identifier', identifier]
+            cmd.append(str(staged_exe))
+            subprocess.run(cmd, check=True)
         finally:
             if staged_exe.exists() and not exe_path.exists():
                 shutil.move(str(staged_exe), str(exe_path))
+    exe_path.chmod(0o755)
     print(f'{app} : unsigned sideload bundle ready (Mach-O increased-memory-limit embedded)')
 
 
