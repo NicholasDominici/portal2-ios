@@ -11,44 +11,269 @@
 #include <CommonCrypto/CommonCryptor.h>
 #endif
 
-// Minimal liblzma ABI declarations (linked via -llzma from Apple iOS/macOS SDK liblzma.5.tbd;
-// avoids requiring Homebrew/non-SDK lzma.h headers on macOS or iOS).
-typedef struct {
-    const uint8_t *next_in;
-    size_t avail_in;
-    uint64_t total_in;
-    uint8_t *next_out;
-    size_t avail_out;
-    uint64_t total_out;
-    const void *allocator;
-    void *internal;
-    void *reserved_ptr1;
-    void *reserved_ptr2;
-    void *reserved_ptr3;
-    void *reserved_ptr4;
-    uint64_t reserved_int1;
-    uint64_t reserved_int2;
-    size_t reserved_int3;
-    size_t reserved_int4;
-    uint32_t reserved_enum1;
-    uint32_t reserved_enum2;
-} p2_lzma_stream;
-
-extern uint32_t lzma_alone_decoder(p2_lzma_stream *strm, uint64_t memlimit);
-extern uint32_t lzma_code(p2_lzma_stream *strm, uint32_t action);
-extern void lzma_end(p2_lzma_stream *strm);
-
 #if defined(RT_D3D9METAL_STATIC) || defined(P2_HAVE_ZSTD)
 extern size_t ZSTD_decompress(void *dst, size_t dstCapacity, const void *src, size_t compressedSize);
 extern unsigned ZSTD_isError(size_t code);
 #endif
 
-enum {
-    P2_LZMA_OK = 0,
-    P2_LZMA_STREAM_END = 1,
-    P2_LZMA_RUN = 0,
-    P2_LZMA_FINISH = 3,
-};
+// Self-contained LZMA1 (legacy .lzma / Steam VZip) decoder so iOS builds never
+// link Apple's non-public /usr/lib/liblzma.5.dylib (ITMS-90338).
+typedef struct {
+    const uint8_t *src;
+    size_t src_len;
+    size_t src_pos;
+    uint32_t range;
+    uint32_t code;
+    int eof_err;
+} P2LzmaRangeDec;
+
+static inline void lzma_rc_norm(P2LzmaRangeDec *rc) {
+    if (rc->range < 0x01000000u) {
+        rc->range <<= 8;
+        if (rc->src_pos < rc->src_len) {
+            rc->code = (rc->code << 8) | rc->src[rc->src_pos++];
+        } else {
+            rc->code <<= 8;
+            rc->eof_err = 1;
+        }
+    }
+}
+
+static inline uint32_t lzma_rc_bit(P2LzmaRangeDec *rc, uint16_t *prob) {
+    uint32_t bound = (rc->range >> 11) * (uint32_t)(*prob);
+    if (rc->code < bound) {
+        rc->range = bound;
+        *prob = (uint16_t)(*prob + ((2048u - (uint32_t)(*prob)) >> 5));
+        lzma_rc_norm(rc);
+        return 0u;
+    }
+    rc->range -= bound;
+    rc->code -= bound;
+    *prob = (uint16_t)(*prob - ((uint32_t)(*prob) >> 5));
+    lzma_rc_norm(rc);
+    return 1u;
+}
+
+static inline uint32_t lzma_rc_direct(P2LzmaRangeDec *rc, int num_bits) {
+    uint32_t res = 0;
+    for (int i = 0; i < num_bits; ++i) {
+        rc->range >>= 1;
+        res <<= 1;
+        if (rc->code >= rc->range) {
+            rc->code -= rc->range;
+            res |= 1u;
+        }
+        lzma_rc_norm(rc);
+    }
+    return res;
+}
+
+static inline uint32_t lzma_rc_bittree(P2LzmaRangeDec *rc, uint16_t *probs, int num_bits) {
+    uint32_t m = 1;
+    for (int i = 0; i < num_bits; ++i) {
+        m = (m << 1) | lzma_rc_bit(rc, &probs[m]);
+    }
+    return m - (1u << num_bits);
+}
+
+static inline uint32_t lzma_rc_bittree_rev(P2LzmaRangeDec *rc, uint16_t *probs, int num_bits) {
+    uint32_t m = 1, sym = 0;
+    for (int i = 0; i < num_bits; ++i) {
+        uint32_t bit = lzma_rc_bit(rc, &probs[m]);
+        m = (m << 1) | bit;
+        sym |= (bit << i);
+    }
+    return sym;
+}
+
+typedef struct {
+    uint16_t choice;
+    uint16_t choice2;
+    uint16_t low[16][8];
+    uint16_t mid[16][8];
+    uint16_t high[256];
+} P2LzmaLenDec;
+
+static void lzma_len_init(P2LzmaLenDec *ld) {
+    ld->choice = 1024;
+    ld->choice2 = 1024;
+    for (int p = 0; p < 16; ++p) {
+        for (int i = 0; i < 8; ++i) {
+            ld->low[p][i] = 1024;
+            ld->mid[p][i] = 1024;
+        }
+    }
+    for (int i = 0; i < 256; ++i) ld->high[i] = 1024;
+}
+
+static uint32_t lzma_len_decode(P2LzmaLenDec *ld, P2LzmaRangeDec *rc, uint32_t pos_state) {
+    if (lzma_rc_bit(rc, &ld->choice) == 0u) {
+        return lzma_rc_bittree(rc, ld->low[pos_state], 3);
+    }
+    if (lzma_rc_bit(rc, &ld->choice2) == 0u) {
+        return 8u + lzma_rc_bittree(rc, ld->mid[pos_state], 3);
+    }
+    return 16u + lzma_rc_bittree(rc, ld->high, 8);
+}
+
+static int p2_lzma1_decode(const uint8_t props[5], const uint8_t *stream, size_t stream_len,
+                           uint8_t *out, size_t out_cap, size_t *out_produced) {
+    if (out_cap == 0) {
+        *out_produced = 0;
+        return 0;
+    }
+    if (stream_len < 5 || stream[0] != 0) return -1;
+    uint8_t d = props[0];
+    if (d >= 9 * 5 * 5) return -1;
+    uint32_t lc = (uint32_t)(d % 9);
+    d = (uint8_t)(d / 9);
+    uint32_t lp = (uint32_t)(d % 5);
+    uint32_t pb = (uint32_t)(d / 5);
+    if (lc + lp > 12) return -1;
+
+    uint32_t dict_size = (uint32_t)props[1] | ((uint32_t)props[2] << 8) |
+                         ((uint32_t)props[3] << 16) | ((uint32_t)props[4] << 24);
+    if (dict_size < 4096u) dict_size = 4096u;
+
+    size_t lit_count = (size_t)0x300u << (lc + lp);
+    uint16_t *lit_probs = malloc(lit_count * sizeof(uint16_t));
+    if (!lit_probs) return -1;
+    for (size_t i = 0; i < lit_count; ++i) lit_probs[i] = 1024;
+
+    uint16_t is_match[12][16];
+    uint16_t is_rep[12], is_rep_g0[12], is_rep_g1[12], is_rep_g2[12];
+    uint16_t is_rep0_long[12][16];
+    uint16_t pos_slot_probs[4][64];
+    uint16_t pos_decoders[128];
+    uint16_t pos_align[16];
+    for (int s = 0; s < 12; ++s) {
+        is_rep[s] = is_rep_g0[s] = is_rep_g1[s] = is_rep_g2[s] = 1024;
+        for (int p = 0; p < 16; ++p) {
+            is_match[s][p] = 1024;
+            is_rep0_long[s][p] = 1024;
+        }
+    }
+    for (int k = 0; k < 4; ++k) {
+        for (int i = 0; i < 64; ++i) pos_slot_probs[k][i] = 1024;
+    }
+    for (int i = 0; i < 128; ++i) pos_decoders[i] = 1024;
+    for (int i = 0; i < 16; ++i) pos_align[i] = 1024;
+
+    P2LzmaLenDec len_dec, rep_len_dec;
+    lzma_len_init(&len_dec);
+    lzma_len_init(&rep_len_dec);
+
+    P2LzmaRangeDec rc;
+    rc.src = stream;
+    rc.src_len = stream_len;
+    rc.src_pos = 5;
+    rc.range = 0xFFFFFFFFu;
+    rc.code = ((uint32_t)stream[1] << 24) | ((uint32_t)stream[2] << 16) |
+              ((uint32_t)stream[3] << 8) | (uint32_t)stream[4];
+    rc.eof_err = 0;
+
+    uint32_t pb_mask = (1u << pb) - 1u;
+    uint32_t lp_mask = (1u << lp) - 1u;
+    uint32_t state = 0;
+    uint32_t rep0 = 0, rep1 = 0, rep2 = 0, rep3 = 0;
+    size_t out_pos = 0;
+
+    while (out_pos < out_cap) {
+        uint32_t pos_state = (uint32_t)out_pos & pb_mask;
+        if (lzma_rc_bit(&rc, &is_match[state][pos_state]) == 0u) {
+            uint8_t prev = out_pos > 0 ? out[out_pos - 1] : 0;
+            uint32_t lit_state = (((uint32_t)out_pos & lp_mask) << lc) | ((uint32_t)prev >> (8u - lc));
+            uint16_t *probs = lit_probs + ((size_t)lit_state * 0x300u);
+            uint32_t sym = 1;
+            if (state >= 7) {
+                if ((size_t)rep0 >= out_pos) { free(lit_probs); return -1; }
+                uint8_t match_byte = out[out_pos - 1 - rep0];
+                do {
+                    uint32_t match_bit = (uint32_t)(match_byte >> 7) & 1u;
+                    match_byte = (uint8_t)(match_byte << 1);
+                    uint32_t bit = lzma_rc_bit(&rc, &probs[((1u + match_bit) << 8) + sym]);
+                    sym = (sym << 1) | bit;
+                    if (match_bit != bit) break;
+                } while (sym < 0x100u);
+            }
+            while (sym < 0x100u) {
+                sym = (sym << 1) | lzma_rc_bit(&rc, &probs[sym]);
+            }
+            out[out_pos++] = (uint8_t)(sym & 0xffu);
+            if (state < 4) state = 0;
+            else if (state < 10) state -= 3;
+            else state -= 6;
+        } else {
+            uint32_t len;
+            if (lzma_rc_bit(&rc, &is_rep[state]) == 1u) {
+                if (lzma_rc_bit(&rc, &is_rep_g0[state]) == 0u) {
+                    if (lzma_rc_bit(&rc, &is_rep0_long[state][pos_state]) == 0u) {
+                        if ((size_t)rep0 >= out_pos) { free(lit_probs); return -1; }
+                        out[out_pos] = out[out_pos - 1 - rep0];
+                        out_pos++;
+                        state = state < 7 ? 9u : 11u;
+                        continue;
+                    }
+                } else {
+                    uint32_t dist;
+                    if (lzma_rc_bit(&rc, &is_rep_g1[state]) == 0u) {
+                        dist = rep1;
+                    } else {
+                        if (lzma_rc_bit(&rc, &is_rep_g2[state]) == 0u) {
+                            dist = rep2;
+                        } else {
+                            dist = rep3;
+                            rep3 = rep2;
+                        }
+                        rep2 = rep1;
+                    }
+                    rep1 = rep0;
+                    rep0 = dist;
+                }
+                len = lzma_len_decode(&rep_len_dec, &rc, pos_state) + 2u;
+                state = state < 7 ? 8u : 11u;
+            } else {
+                rep3 = rep2;
+                rep2 = rep1;
+                rep1 = rep0;
+                len = lzma_len_decode(&len_dec, &rc, pos_state) + 2u;
+                state = state < 7 ? 7u : 10u;
+                uint32_t len_state = (len - 2u) < 4u ? (len - 2u) : 3u;
+                uint32_t pos_slot = lzma_rc_bittree(&rc, pos_slot_probs[len_state], 6);
+                if (pos_slot < 4u) {
+                    rep0 = pos_slot;
+                } else {
+                    int num_direct = (int)(pos_slot >> 1) - 1;
+                    uint32_t dist = (2u | (pos_slot & 1u)) << num_direct;
+                    if (pos_slot < 14u) {
+                        dist += lzma_rc_bittree_rev(&rc, &pos_decoders[dist - pos_slot], num_direct);
+                    } else {
+                        dist += lzma_rc_direct(&rc, num_direct - 4) << 4;
+                        dist += lzma_rc_bittree_rev(&rc, pos_align, 4);
+                        if (dist == 0xFFFFFFFFu) break; // End-of-stream marker
+                    }
+                    rep0 = dist;
+                }
+            }
+            if ((size_t)rep0 >= out_pos || rep0 >= dict_size) {
+                free(lit_probs);
+                return -1;
+            }
+            for (uint32_t i = 0; i < len && out_pos < out_cap; ++i) {
+                out[out_pos] = out[out_pos - 1 - rep0];
+                out_pos++;
+            }
+        }
+        if (rc.eof_err) {
+            free(lit_probs);
+            return -1;
+        }
+    }
+
+    free(lit_probs);
+    *out_produced = out_pos;
+    return 0;
+}
 
 static uint16_t rd16le(const uint8_t *p) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
@@ -585,43 +810,16 @@ static int decompress_vzip(const uint8_t *in, size_t in_len, uint32_t expected_h
     if (uncomp_sz == 0) uncomp_sz = expected_hint;
     if (uncomp_sz > 64u * 1024u * 1024u) return -1;
 
-    // Build standard 13-byte .lzma header: 5B props + 8B uncompressed size LE
-    uint8_t hdr[13];
-    memcpy(hdr, in + 7, 5);
-    uint64_t u64 = uncomp_sz;
-    for (int i = 0; i < 8; ++i) hdr[5 + i] = (uint8_t)((u64 >> (i * 8)) & 0xffu);
-
+    const uint8_t *props = in + 7;
     const uint8_t *stream = in + 12;
     size_t stream_len = in_len - 22;
 
     uint8_t *out = malloc(uncomp_sz ? uncomp_sz : 1);
     if (!out) return -1;
 
-    p2_lzma_stream ls;
-    memset(&ls, 0, sizeof(ls));
-    if (lzma_alone_decoder(&ls, 128ull * 1024ull * 1024ull) != P2_LZMA_OK) {
-        free(out);
-        return -1;
-    }
-    ls.next_out = out;
-    ls.avail_out = uncomp_sz;
-
-    ls.next_in = hdr;
-    ls.avail_in = sizeof(hdr);
-    uint32_t rc = lzma_code(&ls, P2_LZMA_RUN);
-    if (rc != P2_LZMA_OK && rc != P2_LZMA_STREAM_END) {
-        lzma_end(&ls);
-        free(out);
-        return -1;
-    }
-    if (rc != P2_LZMA_STREAM_END) {
-        ls.next_in = stream;
-        ls.avail_in = stream_len;
-        rc = lzma_code(&ls, P2_LZMA_FINISH);
-    }
-    size_t produced = (size_t)ls.total_out;
-    lzma_end(&ls);
-    if (rc != P2_LZMA_STREAM_END && produced != uncomp_sz) {
+    size_t produced = 0;
+    if (p2_lzma1_decode(props, stream, stream_len, out, uncomp_sz, &produced) != 0 ||
+        produced != uncomp_sz) {
         free(out);
         return -1;
     }
