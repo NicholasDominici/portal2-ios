@@ -18,6 +18,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 
 ALLOWED_DOC_IMAGES = {
+    'docs/images/app-icon.png',
     'docs/images/iphone-ingame.jpg',
     'docs/images/iphone-menu.jpg',
 }

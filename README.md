@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/NicholasDominici/portal2-ios/actions/workflows/ci.yml/badge.svg)](https://github.com/NicholasDominici/portal2-ios/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/NicholasDominici/portal2-ios?label=Download%20IPA)](https://github.com/NicholasDominici/portal2-ios/releases/latest)
+[![Add to AltStore](https://img.shields.io/badge/AltStore%20Classic-Add%20Source-00A8FF)](https://altstore.io/source/raw.githubusercontent.com/NicholasDominici/portal2-ios/main/altstore-source.json?app=com.nicholasdominici.portal2)
 
 Native Apple Silicon static recompilation of **Portal 2** (plus Half-Life 2, Portal, and macOS Portal Stories: Mel) with Direct3D 9 on Metal graphics, in-app Steam library download & Files import, a flat Aperture Laboratories iPhone & iPhone Duo DS-mode gamepad, trackball swipe-to-look aiming.
 
@@ -9,10 +10,13 @@ This is NOT an emulator.  The Linux x86 binaries are statically lifted to C and 
 
 ## Quick Install (iPhone, iPad, & iPhone Duo)
 
-### Step 1: Download & sideload the IPA
+### Step 1: Install the app
 
-1. Download **`Portal2-iOS-unsigned.ipa`** from **[GitHub Releases](https://github.com/NicholasDominici/portal2-ios/releases/latest)**.
-2. Sideload it onto your iPhone, iPad, or iPhone Duo using **[AltStore](https://altstore.io/)**, **[SideStore](https://sidestore.io/)**, **[Sideloadly](https://sideloadly.io/)**, or **[LiveContainer](https://github.com/LiveContainer/LiveContainer)**.
+- **AltStore Classic Source (Recommended):** **[Add to AltStore](https://altstore.io/source/raw.githubusercontent.com/NicholasDominici/portal2-ios/main/altstore-source.json?app=com.nicholasdominici.portal2)**, or add the source URL in AltStore / SideStore:
+  ```text
+  https://raw.githubusercontent.com/NicholasDominici/portal2-ios/main/altstore-source.json
+  ```
+- **Manual IPA Sideload:** Download **`Portal2-iOS-unsigned.ipa`** from **[GitHub Releases](https://github.com/NicholasDominici/portal2-ios/releases/latest)** and sideload it using **[AltStore](https://altstore.io/)**, **[SideStore](https://sidestore.io/)**, **[Sideloadly](https://sideloadly.io/)**, or **[LiveContainer](https://github.com/LiveContainer/LiveContainer)**.
 
 > **Free Apple ID vs. Paid Apple Developer account:** Free Apple IDs work out of the box (refresh every 7 days). Paid Apple Developer accounts sign for 1 year and preserve the `increased-memory-limit` entitlement for extra RAM headroom. Keep the same Apple ID and bundle ID when updating so your saves stay intact.
 

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import stat
 import subprocess
@@ -131,6 +133,43 @@ class SideloadPackagingTests(unittest.TestCase):
         self.assertTrue(audit_publication.violations('tools/foo.py', fake_path))
         self.assertTrue(audit_publication.violations('tools/foo.py', fake_udid))
         self.assertEqual(audit_publication.violations('tools/foo.py', b'path = "/Users/me/dev"\n'), [])
+
+    def test_altstore_source_matches_bundle_metadata_and_permissions(self):
+        source = json.loads((ROOT / 'altstore-source.json').read_text())
+        self.assertTrue(source['name'])
+        self.assertRegex(source['tintColor'], r'^#?[0-9A-Fa-f]{6}$')
+        self.assertIsInstance(source['apps'], list)
+        self.assertGreaterEqual(len(source['apps']), 1)
+
+        app = source['apps'][0]
+        plist = plistlib.loads((ROOT / 'ios/Info.plist.in').read_bytes())
+        self.assertEqual(app['bundleIdentifier'], 'com.nicholasdominici.portal2')
+        self.assertEqual(app['category'], 'games')
+        self.assertTrue(app['iconURL'].startswith('https://'))
+        self.assertGreaterEqual(len(app['versions']), 1)
+
+        latest = app['versions'][0]
+        self.assertEqual(latest['version'], plist['CFBundleShortVersionString'])
+        self.assertEqual(latest['buildVersion'], plist['CFBundleVersion'])
+        self.assertEqual(latest['minOSVersion'], plist['MinimumOSVersion'])
+        self.assertTrue(latest['downloadURL'].startswith('https://'))
+        self.assertTrue(latest['downloadURL'].endswith('.ipa'))
+        self.assertIsInstance(latest['size'], int)
+        self.assertGreater(latest['size'], 0)
+
+        perms = app['appPermissions']
+        self.assertIn('com.apple.developer.kernel.increased-memory-limit', perms['entitlements'])
+        expected_privacy = plist['NSLocalNetworkUsageDescription'].replace('@NAME@', 'Portal 2')
+        self.assertEqual(perms['privacy'].get('NSLocalNetworkUsageDescription'), expected_privacy)
+
+        raw_prefix = 'https://raw.githubusercontent.com/NicholasDominici/portal2-ios/main/'
+        for url in [source['iconURL'], source.get('headerURL', ''), app['iconURL']] + [
+            shot['imageURL'] for shot in app.get('screenshots', [])
+        ]:
+            if url.startswith(raw_prefix):
+                rel = url[len(raw_prefix):]
+                self.assertTrue((ROOT / rel).is_file(), f'Missing asset referenced by altstore-source.json: {rel}')
+        self.assertTrue(re.fullmatch(r'[0-9a-f]{64}', latest['sha256']))
 
 
 if __name__ == '__main__':

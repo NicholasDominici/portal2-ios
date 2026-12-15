@@ -1,0 +1,58 @@
+{
+  "name": "Portal 2 for iOS",
+  "subtitle": "Portal 2 on iPhone and iPad",
+  "description": "An unofficial native ARM64 Portal 2 port for iPhone, iPad, and iPhone Duo with Metal graphics, in-app Steam setup, and Files import. Requires your own copy of Portal 2 on Steam.",
+  "iconURL": "https://raw.githubusercontent.com/NicholasDominici/portal2-ios/main/docs/images/app-icon.png",
+  "headerURL": "https://raw.githubusercontent.com/NicholasDominici/portal2-ios/main/docs/images/iphone-menu.jpg",
+  "website": "https://github.com/NicholasDominici/portal2-ios",
+  "tintColor": "#00A8FF",
+  "featuredApps": [
+    "com.nicholasdominici.portal2"
+  ],
+  "apps": [
+    {
+      "name": "Portal 2 for iOS",
+      "bundleIdentifier": "com.nicholasdominici.portal2",
+      "developerName": "Nicholas Dominici",
+      "subtitle": "Native Portal 2 port for iPhone and iPad",
+      "localizedDescription": "Play Portal 2 natively on iPhone, iPad, and iPhone Duo — statically recompiled to ARM64 with Direct3D 9 on Metal graphics. No JIT or jailbreak required.\n\n• In-app Steam setup or Files import: sign in with Steam (supports iOS Passwords / Face ID AutoFill and QR login) to download your owned copy and prepare runtime modules on-device, or import existing files from the Files app.\n• Aperture Laboratories touch gamepad with trackball swipe-to-look, gyro aiming, CoreHaptics, and full Bluetooth/USB controller support.\n• Floating Save States dock with 8 screenshot slots.\n• Supports iPhone Duo DS Mode and external display pad-only mode.\n\nRequires your own copy of Portal 2 on Steam. This IPA contains only open-source runtime code; no Valve binaries or game assets are included. This project is not affiliated with Valve Corporation.",
+      "iconURL": "https://raw.githubusercontent.com/NicholasDominici/portal2-ios/main/docs/images/app-icon.png",
+      "tintColor": "#00A8FF",
+      "category": "games",
+      "screenshots": [
+        {
+          "imageURL": "https://raw.githubusercontent.com/NicholasDominici/portal2-ios/main/docs/images/iphone-ingame.jpg",
+          "width": 1600,
+          "height": 738
+        },
+        {
+          "imageURL": "https://raw.githubusercontent.com/NicholasDominici/portal2-ios/main/docs/images/iphone-menu.jpg",
+          "width": 1600,
+          "height": 738
+        }
+      ],
+      "versions": [
+        {
+          "version": "1.0",
+          "buildVersion": "1",
+          "marketingVersion": "0.1.1-ios",
+          "date": "2026-12-10T00:35:56Z",
+          "localizedDescription": "Portal 2 for iOS release v0.1.1-ios.\n\n• Fixed IPA ZIP32 POSIX execute permissions for AltStore, SideStore, Sideloadly, and LiveContainer.\n• Added standard iOS bundle metadata (PkgInfo, CFBundleInfoDictionaryVersion, UIRequiredDeviceCapabilities, SDK metadata, and matching Mach-O identifier).\n• Fixed APFS 64-bit inode handling in readdir/scandir.",
+          "downloadURL": "https://github.com/NicholasDominici/portal2-ios/releases/download/v0.1.1-ios/Portal2-iOS-unsigned.ipa",
+          "size": 103163553,
+          "sha256": "fc994672e47ea130c10ce88a187c5116e10cb6b449d37fb6cde506131778bbe8",
+          "minOSVersion": "17.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [
+          "com.apple.developer.kernel.increased-memory-limit"
+        ],
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "Portal 2 uses the local network to play with a game on another device."
+        }
+      }
+    }
+  ],
+  "news": []
+}
