@@ -14,9 +14,9 @@
 #include <sys/sysctl.h>
 #include "env_ios.h"
 #include "p2_elfprep.h"
+#include "p2_ios_settings.h"
 #include "scene_ios.h"
 #import "p2_layout.h"
-#import "p2_savestates_view.h"
 
 void rt_ios_touch_controls_rehost(void);   // touch_controls.m
 
@@ -431,7 +431,6 @@ static void apply_layout(void) {
         fprintf(stderr, "[ios] layout: %s\n", line.UTF8String);
     }
     rt_ios_touch_controls_rehost();
-    p2_savestates_relayout();
 }
 
 // ---- Primary Scene Delegate ----
@@ -639,6 +638,15 @@ void p2_rotation_set(const char *value) {
 const char *p2_rotation_get(void) {
     load_prefs_once();
     return g_rotation;
+}
+
+const char *p2_ios_rotation_get(void) { return p2_rotation_get(); }
+void p2_ios_rotation_set(const char *value) { p2_rotation_set(value); }
+
+int p2_ios_viewport_custom_get(void) { return p2_viewport_custom_get() ? 1 : 0; }
+float p2_ios_viewport_scale_get(void) { return (float)p2_viewport_scale_get(); }
+void p2_ios_viewport_preset_set(int custom, float scale) {
+    p2_viewport_set(custom != 0, (CGFloat)scale, 0.0, 0.0);
 }
 
 BOOL p2_viewport_custom_get(void) { load_prefs_once(); return g_vp_custom; }

@@ -513,7 +513,6 @@ static CGImageRef make_flat_look_dot(CGFloat r, CGFloat scale) {
     CALayer *_lookRingLayer;
     CALayer *_lookKnobLayer;
     CALayer *_btnLayer[P2_BTN_COUNT];
-    CAShapeLayer *_saveHoldRing;
 
     CGImageRef _deckImg;
     CGImageRef _ringIdle;
@@ -556,16 +555,6 @@ static CGImageRef make_flat_look_dot(CGFloat r, CGFloat scale) {
         _btnLayer[i] = [CALayer layer];
         [_controlsLayer addSublayer:_btnLayer[i]];
     }
-
-    _saveHoldRing = [CAShapeLayer layer];
-    _saveHoldRing.fillColor = UIColor.clearColor.CGColor;
-    _saveHoldRing.strokeColor = p2_orange(0.95).CGColor;
-    _saveHoldRing.lineWidth = 2.0;
-    _saveHoldRing.lineCap = kCALineCapRound;
-    _saveHoldRing.strokeStart = 0.0;
-    _saveHoldRing.strokeEnd = 0.0;
-    _saveHoldRing.hidden = YES;
-    [_controlsLayer addSublayer:_saveHoldRing];
 
     _lookRingLayer = [CALayer layer];
     _lookRingLayer.hidden = YES;
@@ -644,8 +633,6 @@ static void place_sprite(CALayer *layer, CGPoint center, CGImageRef img, CGFloat
     _btnIdle[P2_BTN_ORANGE]    = make_flat_portal_trigger(NO,  g.orangeRect.size, _scale, d, NO);
     _btnPressed[P2_BTN_ORANGE] = make_flat_portal_trigger(NO,  g.orangeRect.size, _scale, d, YES);
 
-    _btnIdle[P2_BTN_SAVE]      = make_flat_system_pill(@"SAVE",  g.saveRect.size,  _scale, d, NO);
-    _btnPressed[P2_BTN_SAVE]   = make_flat_system_pill(@"SAVE",  g.saveRect.size,  _scale, d, YES);
     _btnIdle[P2_BTN_PAUSE]     = make_flat_system_pill(@"PAUSE", g.pauseRect.size, _scale, d, NO);
     _btnPressed[P2_BTN_PAUSE]  = make_flat_system_pill(@"PAUSE", g.pauseRect.size, _scale, d, YES);
 
@@ -701,15 +688,7 @@ static BOOL geom_same(P2FlatSkinGeometry a, P2FlatSkinGeometry b) {
 
     place_sprite(_btnLayer[P2_BTN_BLUE],   CGPointMake(CGRectGetMidX(g.blueRect),   CGRectGetMidY(g.blueRect)),   _btnIdle[P2_BTN_BLUE],   _scale);
     place_sprite(_btnLayer[P2_BTN_ORANGE], CGPointMake(CGRectGetMidX(g.orangeRect), CGRectGetMidY(g.orangeRect)), _btnIdle[P2_BTN_ORANGE], _scale);
-    place_sprite(_btnLayer[P2_BTN_SAVE],   CGPointMake(CGRectGetMidX(g.saveRect),   CGRectGetMidY(g.saveRect)),   _btnIdle[P2_BTN_SAVE],   _scale);
     place_sprite(_btnLayer[P2_BTN_PAUSE],  CGPointMake(CGRectGetMidX(g.pauseRect),  CGRectGetMidY(g.pauseRect)),  _btnIdle[P2_BTN_PAUSE],  _scale);
-
-    // Quick-load hold progress outline around SAVE pill
-    _saveHoldRing.frame = g.saveRect;
-    CGFloat cr = g.saveRect.size.height * 0.5;
-    CGPathRef sp = CGPathCreateWithRoundedRect(CGRectMake(0, 0, g.saveRect.size.width, g.saveRect.size.height), cr, cr, NULL);
-    _saveHoldRing.path = sp;
-    CGPathRelease(sp);
 
     _lastMask = ~0u;
     _lastMoveHeld = !g.hideControls;
@@ -725,8 +704,7 @@ static BOOL geom_same(P2FlatSkinGeometry a, P2FlatSkinGeometry b) {
            lookOffset:(CGPoint)lookOffset
              lookHeld:(BOOL)lookHeld
        controlsHidden:(BOOL)controlsHidden
-        crouchLatched:(BOOL)crouchLatched
-     saveHoldProgress:(CGFloat)saveHoldProgress {
+        crouchLatched:(BOOL)crouchLatched {
     if (!_active || !_hasSprites) return;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -759,12 +737,6 @@ static BOOL geom_same(P2FlatSkinGeometry a, P2FlatSkinGeometry b) {
         if (lookHeld) {
             _lookRingLayer.position = lookCenter;
             _lookKnobLayer.position = CGPointMake(lookCenter.x + lookOffset.x, lookCenter.y + lookOffset.y);
-        }
-
-        BOOL showSaveRing = saveHoldProgress > 0.02;
-        _saveHoldRing.hidden = !showSaveRing;
-        if (showSaveRing) {
-            _saveHoldRing.strokeEnd = fmin(1.0, fmax(0.0, saveHoldProgress));
         }
     }
     [CATransaction commit];

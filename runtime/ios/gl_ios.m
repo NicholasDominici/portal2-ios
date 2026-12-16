@@ -16,7 +16,6 @@
 #include "env_ios.h"
 #include "gl4esinit.h"
 #include "lifecycle_ios.h"
-#include "p2_savestates.h"
 #include "power_ios.h"
 
 void gl4es_pre_swap(void);
@@ -1032,30 +1031,6 @@ static void limit_frame_rate(void) {
     next = next > 0 && now - next < period ? next + period : now + period;   // en retard d'une image : on repart
 }
 
-static void capture_gl_frame_if_wanted(void) {
-    if (!p2_ss_capture_wanted() || !gles || drawable_width <= 0 || drawable_height <= 0) return;
-    static void (*read_pixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
-    static void (*pixel_storei)(GLenum, GLint);
-    if (!read_pixels) {
-        read_pixels = dlsym(gles, "glReadPixels");
-        pixel_storei = dlsym(gles, "glPixelStorei");
-    }
-    if (!read_pixels) return;
-    size_t bytes = (size_t)drawable_width * (size_t)drawable_height * 4u;
-    uint8_t *buf = (uint8_t *)malloc(bytes);
-    if (!buf) return;
-    GLint prev_read = 0, prev_pack = 4;
-    real_get_integerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
-    real_get_integerv(GL_PACK_ALIGNMENT, &prev_pack);
-    real_bind_framebuffer(GL_READ_FRAMEBUFFER, default_fbo());
-    if (pixel_storei) pixel_storei(GL_PACK_ALIGNMENT, 1);
-    read_pixels(0, 0, drawable_width, drawable_height, GL_RGBA, GL_UNSIGNED_BYTE, buf);
-    if (pixel_storei) pixel_storei(GL_PACK_ALIGNMENT, prev_pack);
-    real_bind_framebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read);
-    p2_ss_capture_submit_rgba(buf, drawable_width, drawable_height, drawable_width * 4, 1, 0);
-    free(buf);
-}
-
 void rt_ios_draws_frame_end(void);
 _Atomic unsigned long rt_ios_frames;   // images présentées (thread du jeu ; lues par touch_controls.m, thread principal)
 void rt_ios_gl_swap_window(SDL_Window *window) {
@@ -1066,7 +1041,6 @@ void rt_ios_gl_swap_window(SDL_Window *window) {
     rt_ios_draws_frame_end();
     gl4es_pre_swap();
     probe_frame();
-    capture_gl_frame_if_wanted();
     // SDL présente le renderbuffer lié à GL_RENDERBUFFER en supposant que c'est
     // le sien ; le jeu y laisse souvent un renderbuffer de profondeur (image noire).
     static void (*bind_rb)(GLenum, GLuint);

@@ -22,6 +22,7 @@
 #include "metal_ios.h"
 #include "p2_elfprep.h"
 #include "p2_game_setup.h"
+#include "p2_ios_settings.h"
 #include "scene_ios.h"
 #include "settings.h"
 
@@ -213,6 +214,14 @@ int main(int argc, char **argv) {
         }
     }
     arguments[count] = NULL;
+    if (!strcmp(game->name, "portal2")) {
+        for (int i = 1; i + 1 < count; ++i) {
+            if (!strcmp(arguments[i], "--user-dir")) {
+                p2_vgui_install_res_files(arguments[i + 1]);
+                break;
+            }
+        }
+    }
     fprintf(stderr, "[ios] %d arguments, Steam : stub iOS (%s)\n", count, exe);
     return p2_main(count, arguments);
 }

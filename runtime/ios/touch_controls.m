@@ -1,5 +1,5 @@
 // Flat Portal 2 iOS Virtual Gamepad, Duo DS Deck host, Swipe-to-Look aiming,
-// movable top-center Settings gear, FPS badge, CoreHaptics, Back-Tap & Gyro integration.
+// FPS badge, CoreHaptics & Gyro integration.
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE
 #import <GameController/GameController.h>
@@ -22,9 +22,8 @@
 #import "p2_aperture_skin.h"
 #import "p2_fps_overlay.h"
 #import "p2_haptics.h"
+#include "p2_ios_settings.h"
 #import "p2_layout.h"
-#import "p2_savestates_view.h"
-#import "p2_settings_sheet.h"
 
 int rt_ios_game_ui_visible(void);            // game_state.c
 extern _Atomic unsigned long rt_ios_frames;  // gl_ios.m / metal_ios.m
@@ -50,9 +49,7 @@ static const CGFloat
     H_FACE_R      = 31.5,   // action button radius
     H_LOOK_R      = 50.0,   // floating swipe reticle radius
     H_LOOK_KNOB_R = 16.0,   // floating reticle center ring radius
-    H_TRIG_Y      = 30.0,   // top trigger & system row Y
-    H_PILL_DX     = 58.0,   // Save / Pause pill offset from midline
-    H_MENU_R      = 16.5;   // movable top-center gear button radius
+    H_TRIG_Y      = 30.0;   // top trigger & pause row Y
 
 static const float kStickLookSpeed          = 85.0f;
 static const float kTrackpadLookSpeed       = 3.4f;
@@ -60,7 +57,6 @@ static const CFTimeInterval kCrouchTapMax   = 0.24;
 
 static NSString *const kTrackpadKey     = @"P2TouchTrackpad";
 static NSString *const kLookSpeedKey    = @"P2TouchLook";
-static NSString *const kGearPositionKey = @"P2GearPosition";
 static NSString *const kVisModeKey      = @"P2TouchVisMode";
 static NSString *const kInstructorKey   = @"P2GameInstructor";
 
@@ -151,13 +147,6 @@ static BOOL sensors_wanted(CFTimeInterval *idle_since, BOOL playing, CFTimeInter
     return playing || (now - *idle_since < 2.0 && !rt_ios_app_state());
 }
 
-// ---- Movable Gear Button ----
-
-@interface P2MenuButton : UIButton
-@end
-@implementation P2MenuButton
-@end
-
 // ---- Touch tracking slots ----
 
 typedef NS_ENUM(NSInteger, P2TouchRole) {
@@ -183,12 +172,6 @@ typedef struct {
 
 static CGFloat pt_dist(CGPoint a, CGPoint b) { return hypot(a.x - b.x, a.y - b.y); }
 
-static CGFloat rect_dist(CGPoint p, CGRect r) {
-    CGFloat dx = MAX(MAX(CGRectGetMinX(r) - p.x, 0.0), p.x - CGRectGetMaxX(r));
-    CGFloat dy = MAX(MAX(CGRectGetMinY(r) - p.y, 0.0), p.y - CGRectGetMaxY(r));
-    return hypot(dx, dy);
-}
-
 static void eval_stick(CGPoint origin, CGFloat R, CGPoint pt, CGFloat dead, CGFloat full,
                        float *outX, float *outY, CGPoint *outVis) {
     CGFloat dx = pt.x - origin.x, dy = pt.y - origin.y;
@@ -212,14 +195,12 @@ static void eval_stick(CGPoint origin, CGFloat R, CGPoint pt, CGFloat dead, CGFl
 
 @interface P2ApertureGamepadView : UIView
 @property (nonatomic, strong) P2ApertureDSSkin *skin;
-@property (nonatomic, strong) P2MenuButton *menuButton;
 @property (nonatomic, strong) P2FPSOverlay *fpsOverlay;
 @property (nonatomic) P2Layout currentLayout;
 @property (nonatomic) P2FlatSkinGeometry geom;
 @property (nonatomic) BOOL trackpadMode;
 @property (nonatomic) float lookSpeed;
 @property (nonatomic) NSInteger visMode;
-@property (nonatomic) BOOL settingsOpen;
 - (instancetype)initWithWindow:(SDL_Window *)window host:(UIView *)hostView;
 - (void)rehost;
 - (void)resetLookCarry;
@@ -262,14 +243,7 @@ static P2ApertureGamepadView *g_gamepad;
     NSTimeInterval _lastLookMoveAt;
     CFTimeInterval _lastStepAt;
     P2Held _heldKey;
-    BOOL _padSaveComboHeld;
-    BOOL _saveDockWasOpen;
     CFTimeInterval _gyroIdleSince;
-
-    // Movable gear button state
-    BOOL _gearMoved;
-    CGPoint _gearNormPos;
-    BOOL _gearDragging;
 }
 
 - (instancetype)initWithWindow:(SDL_Window *)sdlWindow host:(UIView *)hostView {
@@ -292,12 +266,6 @@ static P2ApertureGamepadView *g_gamepad;
     else if (envVis && !strcmp(envVis, "0")) _visMode = 2;
     else _visMode = [ud objectForKey:kVisModeKey] ? [ud integerForKey:kVisModeKey] : 0;
 
-    NSString *savedGear = [ud stringForKey:kGearPositionKey];
-    if (savedGear.length) {
-        _gearNormPos = CGPointFromString(savedGear);
-        _gearMoved = YES;
-    }
-
     p2_haptics_init();
     rt_ios_gyro_start(rt_ios_current_game()->layout == RT_IOS_LAYOUT_HL2);
     p2_gyro_set_body_view((__bridge void *)self);
@@ -306,25 +274,13 @@ static P2ApertureGamepadView *g_gamepad;
     _skin = [[P2ApertureDSSkin alloc] init];
     [_skin attachToLayer:self.layer];
 
-    // 2. Movable top-center flat Settings gear button
-    _menuButton = [P2MenuButton buttonWithType:UIButtonTypeCustom];
-    _menuButton.backgroundColor = [UIColor colorWithRed:0.08 green:0.10 blue:0.13 alpha:0.78];
-    _menuButton.tintColor = [UIColor colorWithWhite:0.94 alpha:0.94];
-    _menuButton.layer.borderWidth = 1.25;
-    _menuButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.28].CGColor;
-    _menuButton.accessibilityLabel = @"Portal 2 Settings";
-    [_menuButton addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
-    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragGear:)];
-    [_menuButton addGestureRecognizer:pan];
-    [self addSubview:_menuButton];
-
     // Sync Game Instructor preference (default OFF on iOS touch controls).
     BOOL initInstructor = getenv("P2_GAME_INSTRUCTOR")
         ? (rt_ios_env_flag("P2_GAME_INSTRUCTOR", 0) != 0)
         : ([ud objectForKey:kInstructorKey] ? [ud boolForKey:kInstructorKey] : NO);
     rt_ios_set_game_instructor(initInstructor ? 1 : 0);
 
-    // 3. Independent FPS + renderer HUD pill (off by default on clean installs)
+    // 2. Independent FPS + renderer HUD pill (off by default on clean installs)
     BOOL initFPS = rt_ios_env_flag("P2_SHOW_FPS", 0) != 0;
     _fpsOverlay = [[P2FPSOverlay alloc] initWithFrameCounter:^uint64_t {
         return (uint64_t)atomic_load(&rt_ios_frames);
@@ -393,98 +349,6 @@ static P2ApertureGamepadView *g_gamepad;
     }
 }
 
-- (void)openSettings {
-    p2_haptics_click(0.45f);
-    p2_savestates_dismiss();
-    [self releaseAll];
-    UIViewController *presenter = p2_scene_overlay_vc() ?: self.window.rootViewController;
-    p2_settings_present(presenter);
-}
-
-// ---- Movable gear button geometry & drag ----
-
-- (CGRect)gearSafeArea {
-    CGRect b = self.bounds;
-    UIEdgeInsets sa = self.safeAreaInsets;
-    CGRect safe = UIEdgeInsetsInsetRect(b, sa);
-    if ([self useDeckStyle]) {
-        CGRect inter = CGRectIntersection(_currentLayout.controls, safe);
-        if (!CGRectIsEmpty(inter)) return inter;
-        return _currentLayout.controls;
-    }
-    return safe;
-}
-
-- (CGPoint)defaultGearCenter {
-    if (!CGRectIsEmpty(_geom.gearRect)) {
-        return CGPointMake(CGRectGetMidX(_geom.gearRect), CGRectGetMidY(_geom.gearRect));
-    }
-    CGRect s = self.gearSafeArea;
-    CGFloat u = MAX(_geom.unit, 0.55);
-    return CGPointMake(CGRectGetMidX(s), CGRectGetMinY(s) + MAX(H_TRIG_Y * u, 20.0));
-}
-
-- (CGRect)gearTravelArea {
-    CGRect s = self.gearSafeArea;
-    if (CGRectIsEmpty(s)) return CGRectZero;
-    CGFloat margin = H_MENU_R * MAX(_geom.unit, 0.55) + 4.0;
-    return CGRectInset(s, MIN(margin, s.size.width * 0.4), MIN(margin, s.size.height * 0.4));
-}
-
-- (BOOL)gearPositionFree:(CGPoint)p {
-    if (self.effectiveControlsHidden) return YES;
-    P2FlatSkinGeometry g = _geom;
-    CGFloat hr = MAX(H_MENU_R * g.unit * 1.4, 22.0);
-    if (pt_dist(p, g.moveCenter) <= g.moveRingR + hr) return NO;
-    if (pt_dist(p, g.faceCenter) <= g.faceGap + g.faceR + hr * 0.7) return NO;
-    CGRect rects[4] = { g.blueRect, g.orangeRect, g.saveRect, g.pauseRect };
-    for (int i = 0; i < 4; i++) {
-        if (rect_dist(p, rects[i]) <= hr * 0.85) return NO;
-    }
-    return YES;
-}
-
-- (CGPoint)resolvedGearCenter {
-    CGRect area = [self gearTravelArea];
-    if (_gearMoved && !CGRectIsEmpty(area)) {
-        CGPoint p = CGPointMake(area.origin.x + _gearNormPos.x * area.size.width,
-                                area.origin.y + _gearNormPos.y * area.size.height);
-        if ([self gearPositionFree:p]) return p;
-    }
-    return [self defaultGearCenter];
-}
-
-- (void)dragGear:(UIPanGestureRecognizer *)pan {
-    UIGestureRecognizerState st = pan.state;
-    _gearDragging = (st == UIGestureRecognizerStateBegan || st == UIGestureRecognizerStateChanged);
-    CGRect area = [self gearTravelArea];
-    if (st == UIGestureRecognizerStateCancelled || st == UIGestureRecognizerStateFailed || CGRectIsEmpty(area)) {
-        _menuButton.center = [self resolvedGearCenter];
-        return;
-    }
-    CGPoint delta = [pan translationInView:self];
-    [pan setTranslation:CGPointZero inView:self];
-    CGPoint target = CGPointMake(MIN(CGRectGetMaxX(area), MAX(CGRectGetMinX(area), _menuButton.center.x + delta.x)),
-                                 MIN(CGRectGetMaxY(area), MAX(CGRectGetMinY(area), _menuButton.center.y + delta.y)));
-    if (_gearDragging) {
-        _menuButton.center = target;
-        return;
-    }
-    if (st == UIGestureRecognizerStateEnded) {
-        CGFloat snapR = MAX(H_MENU_R * _geom.unit * 1.3, 24.0);
-        if (pt_dist(target, [self defaultGearCenter]) <= snapR) {
-            _gearMoved = NO;
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:kGearPositionKey];
-        } else if ([self gearPositionFree:target]) {
-            _gearNormPos = CGPointMake((target.x - area.origin.x) / MAX(area.size.width, 1.0),
-                                       (target.y - area.origin.y) / MAX(area.size.height, 1.0));
-            _gearMoved = YES;
-            [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(_gearNormPos) forKey:kGearPositionKey];
-        }
-        _menuButton.center = [self resolvedGearCenter];
-    }
-}
-
 // ---- Geometry computation ----
 
 - (P2FlatSkinGeometry)computeGeometryForLayout:(P2Layout)layout {
@@ -549,7 +413,7 @@ static P2ApertureGamepadView *g_gamepad;
     g.lookKnobR  = H_LOOK_KNOB_R * u;
     g.lookCenter = CGPointMake(midX + safe.size.width * 0.22, CGRectGetMidY(safe));
 
-    // Top row: BLUE (left shoulder) · SAVE · Gear · PAUSE (center) · ORANGE (right shoulder)
+    // Top row: BLUE (left shoulder) · PAUSE (centered) · ORANGE (right shoulder)
     CGFloat rowY  = minY + MAX(H_TRIG_Y * u, ds ? 24.0 : 20.0);
     CGFloat trigW = 98.0 * u, trigH = 36.0 * u;
     CGFloat blueMinX   = minX + 6.0 * u;
@@ -562,12 +426,8 @@ static P2ApertureGamepadView *g_gamepad;
     g.blueRect   = CGRectMake(blueMinX,              rowY - trigH * 0.5, trigW, trigH);
     g.orangeRect = CGRectMake(orangeMaxX - trigW,    rowY - trigH * 0.5, trigW, trigH);
 
-    CGFloat pillW = 58.0 * u, pillH = 28.0 * u;
-    CGFloat mr    = MAX(H_MENU_R * u, 16.0);
-    CGFloat pillDx = MAX(H_PILL_DX * u, mr + pillW * 0.5 + 8.0);
-    g.saveRect  = CGRectMake(midX - pillDx - pillW * 0.5, rowY - pillH * 0.5, pillW, pillH);
-    g.pauseRect = CGRectMake(midX + pillDx - pillW * 0.5, rowY - pillH * 0.5, pillW, pillH);
-    g.gearRect  = CGRectMake(midX - mr, rowY - mr, mr * 2.0, mr * 2.0);
+    CGFloat pillW = 64.0 * u, pillH = 28.0 * u;
+    g.pauseRect = CGRectMake(midX - pillW * 0.5, rowY - pillH * 0.5, pillW, pillH);
 
     g.hideControls = self.effectiveControlsHidden || (!ds && _menuVisible);
     g.crouchLatched = _crouchLatched;
@@ -609,23 +469,6 @@ static P2ApertureGamepadView *g_gamepad;
     BOOL showSkin = g.isDeck || !_menuVisible;
     [_skin configureActive:showSkin geometry:g scale:scale];
 
-    // Flat top-center movable Gear button
-    CGFloat u = g.unit;
-    CGFloat mr = MAX(H_MENU_R * u, 16.0);
-    _menuButton.bounds = CGRectMake(0, 0, mr * 2.0, mr * 2.0);
-    _menuButton.layer.cornerRadius = mr;
-    _menuButton.backgroundColor = g.isDeck
-        ? [UIColor colorWithRed:0.13 green:0.15 blue:0.19 alpha:1.0]
-        : [UIColor colorWithRed:0.055 green:0.070 blue:0.095 alpha:0.46];
-    _menuButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:(g.isDeck ? 0.22 : 0.34)].CGColor;
-    UIImageSymbolConfiguration *symCfg =
-        [UIImageSymbolConfiguration configurationWithPointSize:MAX(13.5 * u, 13.0) weight:UIImageSymbolWeightMedium];
-    [_menuButton setImage:[UIImage systemImageNamed:@"gearshape.fill" withConfiguration:symCfg]
-                 forState:UIControlStateNormal];
-    if (!_gearDragging) {
-        _menuButton.center = [self resolvedGearCenter];
-    }
-
     // Guaranteed non-overlapping FPS badge placement
     UIEdgeInsets sa = self.safeAreaInsets;
     CGFloat fpsW = 78.0, fpsH = 22.0;
@@ -639,7 +482,7 @@ static P2ApertureGamepadView *g_gamepad;
     } else {
         CGFloat x = CGRectGetMaxX(g.blueRect) + 8.0;
         CGFloat y = CGRectGetMidY(g.blueRect) - fpsH * 0.5;
-        if (x + fpsW > CGRectGetMinX(g.saveRect) - 6.0) {
+        if (x + fpsW > CGRectGetMinX(g.pauseRect) - 6.0) {
             x = CGRectGetMinX(g.blueRect);
             y = CGRectGetMaxY(g.blueRect) + 8.0;
         }
@@ -647,7 +490,6 @@ static P2ApertureGamepadView *g_gamepad;
     }
     [_fpsOverlay placeWithFrame:fpsFrame];
     [self bringSubviewToFront:_fpsOverlay];
-    [self bringSubviewToFront:_menuButton];
 
     [self applyInputStateWithHaptics:NO];
 }
@@ -655,15 +497,10 @@ static P2ApertureGamepadView *g_gamepad;
 // ---- Hit-testing: let Portal 2 menus receive direct taps cleanly! ----
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    CGPoint gp = [self convertPoint:point toView:_menuButton];
-    if (!_menuButton.hidden && CGRectContainsPoint(CGRectInset(_menuButton.bounds, -10.0, -10.0), gp)) {
-        return _menuButton;
-    }
     CGPoint fp = [self convertPoint:point toView:_fpsOverlay];
     if (!_fpsOverlay.hidden && CGRectContainsPoint(_fpsOverlay.bounds, fp)) {
         return _fpsOverlay;
     }
-    if (_settingsOpen) return nil;
 
     // DS split: upper game half passes straight through to SDL for direct menu touches;
     // lower flat deck claims touches inside deckRect.
@@ -837,9 +674,9 @@ static uint32_t face_mask_for_point(P2FlatSkinGeometry g, CGPoint p) {
     slot->buttonIndex = -1;
 
     CGFloat pad = MAX(8.0 * g.unit, 8.0);
-    CGRect pills[4] = { g.blueRect, g.orangeRect, g.saveRect, g.pauseRect };
-    int ids[4] = { P2_BTN_BLUE, P2_BTN_ORANGE, P2_BTN_SAVE, P2_BTN_PAUSE };
-    for (int i = 0; i < 4; i++) {
+    CGRect pills[3] = { g.blueRect, g.orangeRect, g.pauseRect };
+    int ids[3] = { P2_BTN_BLUE, P2_BTN_ORANGE, P2_BTN_PAUSE };
+    for (int i = 0; i < 3; i++) {
         if (CGRectContainsPoint(CGRectInset(pills[i], -pad, -pad), p)) {
             slot->role = P2TouchButton;
             slot->buttonIndex = ids[i];
@@ -919,12 +756,6 @@ static uint32_t face_mask_for_point(P2FlatSkinGeometry g, CGPoint p) {
             [self sendMouseButton:SDL_BUTTON_MIDDLE down:down];
             if (down && haptics) p2_haptics_click(0.38f);
             break;
-        case P2_BTN_SAVE:
-            if (down) {
-                if (haptics) p2_haptics_click(0.45f);
-                p2_savestates_toggle(NO);
-            }
-            break;
         case P2_BTN_PAUSE:
             [self sendKey:SDL_SCANCODE_ESCAPE down:down];
             if (down && haptics) p2_haptics_click(0.45f);
@@ -997,8 +828,7 @@ static uint32_t face_mask_for_point(P2FlatSkinGeometry g, CGPoint p) {
               lookOffset:lookVis
                 lookHeld:(lookHeld && !_trackpadMode)
           controlsHidden:hidden
-           crouchLatched:_crouchLatched
-        saveHoldProgress:0.0];
+           crouchLatched:_crouchLatched];
     [CATransaction flush];
 }
 
@@ -1016,7 +846,7 @@ static uint32_t face_mask_for_point(P2FlatSkinGeometry g, CGPoint p) {
     double stepDt = _lastStepAt > 0.0 ? fmin(0.05, fmax(0.001, now - _lastStepAt)) : (1.0 / 60.0);
     _lastStepAt = now;
 
-    BOOL ui = (rt_ios_game_ui_visible() != 0) || rt_ios_app_state() || _settingsOpen;
+    BOOL ui = (rt_ios_game_ui_visible() != 0) || rt_ios_app_state();
     if (ui != _menuVisible) {
         _menuVisible = ui;
         if (ui) [self releaseAll];
@@ -1053,14 +883,8 @@ static uint32_t face_mask_for_point(P2FlatSkinGeometry g, CGPoint p) {
         [self applyInputStateWithHaptics:NO];
     }
 
-    BOOL dockOpen = p2_savestates_is_open();
-    if (dockOpen != _saveDockWasOpen) {
-        _saveDockWasOpen = dockOpen;
-        if (dockOpen) [self releaseAll];
-    }
-
     // 100 Hz view-aligned CoreMotion gyro aiming
-    BOOL playing = !_menuVisible && !self.effectiveControlsHidden && !dockOpen;
+    BOOL playing = !_menuVisible && !self.effectiveControlsHidden;
     if (rt_ios_gyro_available()) {
         rt_ios_gyro_set_orient([self orientationSign]);
         rt_ios_gyro_run(sensors_wanted(&_gyroIdleSince, playing, now));
@@ -1069,27 +893,11 @@ static uint32_t face_mask_for_point(P2FlatSkinGeometry g, CGPoint p) {
         if (playing) [self lookByX:(float)d[0] y:(float)d[1]];
     }
 
-    // Held transient F6/F9 key release
+    // Held transient key release
     if (_heldKey.active && held_due(&_heldKey, 0.05)) {
         [self sendKey:(SDL_Scancode)_heldKey.code down:NO];
         _heldKey.active = 0;
     }
-
-    // Physical controller shortcut: L2+R2+Options (or L1+R1+Options) toggles the Save States dock.
-    BOOL combo = NO;
-    for (GCController *c in GCController.controllers) {
-        GCExtendedGamepad *gp = c.extendedGamepad;
-        if (!gp) continue;
-        BOOL opt = (gp.buttonOptions && gp.buttonOptions.pressed);
-        BOOL triggers = (gp.leftTrigger.pressed && gp.rightTrigger.pressed) ||
-                        (gp.leftShoulder.pressed && gp.rightShoulder.pressed);
-        if (opt && triggers) { combo = YES; break; }
-    }
-    if (combo && !_padSaveComboHeld && !_settingsOpen) {
-        p2_haptics_click(0.45f);
-        p2_savestates_toggle(YES);
-    }
-    _padSaveComboHeld = combo;
 
     // Trackball inertia coasting when Swipe-to-Look thumb lifts after a flick
     if (_trackpadMode && !_menuVisible && _trackballActive && ![self hasActiveRole:P2TouchLookSwipe]) {
@@ -1258,7 +1066,7 @@ static uint32_t face_mask_for_point(P2FlatSkinGeometry g, CGPoint p) {
 
 @end
 
-// ---- C / Obj-C bridges for sdl_ios.m, scene_ios.m, and p2_settings_sheet.m ----
+// ---- C / Obj-C bridges for sdl_ios.m, scene_ios.m, and p2_vgui_options.c ----
 
 void rt_ios_touch_controls_attach(SDL_Window *window) {
     if (g_gamepad) return;
@@ -1277,88 +1085,72 @@ void rt_ios_touch_controls_rehost(void) {
     [g_gamepad rehost];
 }
 
-void p2_controls_trigger_quicksave(void) {
-    if (!g_gamepad) return;
-    [g_gamepad tapKey:SDL_SCANCODE_F6];
-    p2_haptics_quick_action();
+int p2_ios_fps_visible_get(void) {
+    return (g_gamepad && g_gamepad.fpsOverlay.isCounterVisible) ? 1 : 0;
 }
 
-void p2_controls_trigger_quickload(void) {
-    if (!g_gamepad) return;
-    [g_gamepad tapKey:SDL_SCANCODE_F9];
-    p2_haptics_quick_action();
+void p2_ios_fps_visible_set(int visible) {
+    BOOL on = visible != 0;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [g_gamepad.fpsOverlay setCounterVisible:on persist:YES];
+    });
 }
 
-void p2_controls_trigger_pause(void) {
-    if (!g_gamepad) return;
-    [g_gamepad tapKey:SDL_SCANCODE_ESCAPE];
-    p2_haptics_click(0.45f);
+int p2_ios_game_instructor_get(void) {
+    return rt_ios_game_instructor() != 0 ? 1 : 0;
 }
 
-BOOL p2_controls_fps_visible(void) {
-    return g_gamepad ? g_gamepad.fpsOverlay.isCounterVisible : NO;
+void p2_ios_game_instructor_set(int enabled) {
+    BOOL on = enabled != 0;
+    rt_ios_set_game_instructor(on ? 1 : 0);
+    [NSUserDefaults.standardUserDefaults setBool:on forKey:kInstructorKey];
 }
 
-void p2_controls_set_fps_visible(BOOL visible) {
-    [g_gamepad.fpsOverlay setCounterVisible:visible persist:YES];
+int p2_ios_trackpad_mode_get(void) {
+    if (g_gamepad) return g_gamepad.trackpadMode ? 1 : 0;
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    return ([ud objectForKey:kTrackpadKey] ? [ud boolForKey:kTrackpadKey] : YES) ? 1 : 0;
 }
 
-BOOL p2_controls_game_instructor(void) {
-    return rt_ios_game_instructor() != 0;
+void p2_ios_trackpad_mode_set(int trackpad) {
+    BOOL on = trackpad != 0;
+    [NSUserDefaults.standardUserDefaults setBool:on forKey:kTrackpadKey];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!g_gamepad) return;
+        g_gamepad.trackpadMode = on;
+        [g_gamepad resetLookCarry];
+    });
 }
 
-void p2_controls_set_game_instructor(BOOL enabled) {
-    rt_ios_set_game_instructor(enabled ? 1 : 0);
-    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:kInstructorKey];
+float p2_ios_look_speed_get(void) {
+    if (g_gamepad) return g_gamepad.lookSpeed;
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    float v = [ud objectForKey:kLookSpeedKey] ? [ud floatForKey:kLookSpeedKey] : 1.0f;
+    return (v >= 0.4f && v <= 3.0f) ? v : 1.0f;
 }
 
-BOOL p2_controls_trackpad_mode(void) {
-    return g_gamepad ? g_gamepad.trackpadMode : YES;
+void p2_ios_look_speed_set(float speed) {
+    float clamped = fminf(3.0f, fmaxf(0.4f, speed));
+    [NSUserDefaults.standardUserDefaults setFloat:clamped forKey:kLookSpeedKey];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!g_gamepad) return;
+        g_gamepad.lookSpeed = clamped;
+    });
 }
 
-void p2_controls_set_trackpad_mode(BOOL trackpad) {
-    if (!g_gamepad) return;
-    g_gamepad.trackpadMode = trackpad;
-    [g_gamepad resetLookCarry];
-    [NSUserDefaults.standardUserDefaults setBool:trackpad forKey:kTrackpadKey];
+int p2_ios_vis_mode_get(void) {
+    if (g_gamepad) return (int)g_gamepad.visMode;
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    return [ud objectForKey:kVisModeKey] ? (int)[ud integerForKey:kVisModeKey] : 0;
 }
 
-float p2_controls_look_speed(void) {
-    return g_gamepad ? g_gamepad.lookSpeed : 1.0f;
-}
-
-void p2_controls_set_look_speed(float speed) {
-    if (!g_gamepad) return;
-    g_gamepad.lookSpeed = fminf(3.0f, fmaxf(0.4f, speed));
-    [NSUserDefaults.standardUserDefaults setFloat:g_gamepad.lookSpeed forKey:kLookSpeedKey];
-}
-
-NSInteger p2_controls_visibility_mode(void) {
-    return g_gamepad ? g_gamepad.visMode : 0;
-}
-
-void p2_controls_set_visibility_mode(NSInteger mode) {
-    if (!g_gamepad) return;
-    g_gamepad.visMode = MAX(0, MIN(2, mode));
-    [NSUserDefaults.standardUserDefaults setInteger:g_gamepad.visMode forKey:kVisModeKey];
-    [g_gamepad setNeedsLayout];
-}
-
-void p2_controls_set_settings_open(BOOL open) {
-    if (!g_gamepad) return;
-    g_gamepad.settingsOpen = open;
-    [g_gamepad setNeedsLayout];
-}
-
-NSString *p2_controls_status_summary(void) {
-    P2Layout l = p2_scene_current_layout();
-    BOOL metal = atomic_load(&rt_ios_metal_active) != 0;
-    NSInteger hinge = p2_scene_hinge_status();
-    const char *hingeStr = hinge == 1 ? "Closed" : hinge == 2 ? "Partially Open (Tabletop)" : hinge == 3 ? "Fully Open" : "Standard";
-    const char *modeStr = l.onTV ? "External TV (Pad-Only)" : l.separated ? "iPhone Duo DS Split" : l.customPicture ? "Landscape (Custom Viewport)" : "Landscape Fullscreen";
-    return [NSString stringWithFormat:@"Renderer: %s\nLayout: %s\nHinge: %s\nGame Viewport: %.0f×%.0f pt",
-            metal ? "Metal (libd3d9metal)" : "OpenGL ES (gl4es)",
-            modeStr, hingeStr,
-            l.game.size.width, l.game.size.height];
+void p2_ios_vis_mode_set(int mode) {
+    NSInteger clamped = MAX(0, MIN(2, mode));
+    [NSUserDefaults.standardUserDefaults setInteger:clamped forKey:kVisModeKey];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!g_gamepad) return;
+        g_gamepad.visMode = clamped;
+        [g_gamepad setNeedsLayout];
+    });
 }
 #endif

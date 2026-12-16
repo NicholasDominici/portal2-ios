@@ -22,7 +22,7 @@ This is NOT an emulator.  The Linux x86 binaries are statically lifted to C and 
 
 ### Step 2: Add Portal 2 inside the app (pick Option A or Option B)
 
-Open **Portal 2** on your device to launch the built-in Liquid Glass setup screen (also available anytime under **Settings → Game Data & Steam Import**).
+Open **Portal 2** on your device to launch the built-in Liquid Glass setup screen (also available anytime under **Options → iOS Options → Game Data & Steam Import**).
 
 #### Option A: Sign in with Steam (Easiest — Automatic Download)
 
@@ -55,17 +55,12 @@ Already have Portal 2 on a PC, Mac, Linux machine, or Steam Deck? Grab the game 
   - Import any Portal 2 game folder, `depot_661` Linux build, or combined Linux/Steam Deck install from the iOS Files app (`UIDocumentPickerViewController`), with automatic on-device ELF module preparation (`p2_elfprep`) — no Mac required.
 - **Native ARM64 + Metal rendering (`libd3d9metal`)**:
   - Static x86 → C → ARM64 recompilation with native Direct3D 9 on Metal (`mtld3d`), iOS-tuned memory caps, 60/120 Hz frame pacing, MetalFX upscaling, optional Apple Metal Performance HUD, and OpenGL ES 3 fallback (`gl4es`).
-- **Floating Save States Dock**:
-  - Frosted-glass bottom dock anchored over the live game viewport (floating cleanly at the bottom of the **upper game screen** in iPhone Duo DS Mode so the lower gamepad stays unobstructed).
-  - 8 persistent slots backed by native Source Engine `.sav` files (`VEngineClient015::ClientCmd_Unrestricted`) paired with live 16:9 JPEG screenshots captured directly from Metal or OpenGL ES.
-  - **Touch**: tap **`SAVE`** in the top bar (or **Gear → Save States** from menus or gameplay), tap **`+ Save`** or the dashed **`+ Save State`** card to save with an iOS screenshot swoop animation, tap any slot card to load with a Siri-palette chromatic Metal ripple transition, press-and-hold any card to **Overwrite** or **Delete**, or tap the game above to dismiss.
-  - **Controllers**: press `L2 + R2 + Options` (or `L1 + R1 + Options`) on any controller to toggle the dock, D-pad / Left Stick to glide the focus ring, `A` to load/save (or hold `A` / press `Y` for the inline Overwrite/Delete pill), `X` to quick-save, and `B` to dismiss.
 - **Flat Portal 2 / Aperture Laboratories Touch Gamepad & iPhone Duo DS Mode**:
-  - Pure 1:1 Portal 2 controls (`BLUE`, `ORANGE`, `JUMP`, `USE`, smart hybrid tap-latch / hold `CROUCH`, `ZOOM`, `SAVE`, `PAUSE`) — zero generic console placeholders and zero unreliable back-tap triggers.
+  - Pure 1:1 Portal 2 controls (`BLUE`, `ORANGE`, `JUMP`, `USE`, smart hybrid tap-latch / hold `CROUCH`, `ZOOM`, `PAUSE`) with always-on CoreHaptics portal feedback.
   - Enlarged dynamic left analog walk stick with linear Source move-response patching (`joy_response_move = 0`) and folded Duo cover camera-dot clearance.
   - Right-half **trackball Swipe-to-Look** aiming (1:1 relative motion, `1.0× → 2.4×` smoothstep acceleration, exponential flick inertia, instant touch-down brake, no floating look reticle), plus optional virtual look stick and 100 Hz view-aligned CoreMotion gyro aiming.
-  - Half-folded & portrait **iPhone Duo DS Mode** (`UIHingeInteraction` + `divisionRegionKind`) placing gameplay on the upper display and a flat midnight-slate Aperture Laboratories deck on the lower display, plus Custom Landscape Viewport scaling/offsetting and **External TV pad-only mode** (AirPlay / USB-C).
-  - Movable top-center **Gear** button opening a native iOS Page-Sheet Settings drawer (Save States, Quick Save/Load, Game Data & Steam Import, Orientation `Auto/Landscape/Portrait`, FPS HUD, Metal Performance HUD, Custom Viewport, Aim Mode, Sensitivity, Gyro, CoreHaptics, Tutorial Hints toggle, and Virtual Gamepad visibility).
+  - Half-folded & portrait **iPhone Duo DS Mode** (`UIHingeInteraction` + `divisionRegionKind`) placing gameplay on the upper display and a flat midnight-slate Aperture Laboratories deck on the lower display, plus Custom Landscape Viewport scaling and **External TV pad-only mode** (AirPlay / USB-C).
+  - Native in-game Portal 2 settings integration: touch & gyro controls live directly inside **Options → Controller**, and orientation, aim mode, tutorial hints, FPS counter, Metal Performance HUD, landscape viewport, and **Game Data & Steam Import** live inside **Options → iOS Options** (no external overlay menus).
   - Full Bluetooth/USB controller support (DualSense, Xbox, Switch, MFi, 8BitDo) with automatic on-screen hide.
 
 ## Building from Source (Optional — Apple Silicon Mac)

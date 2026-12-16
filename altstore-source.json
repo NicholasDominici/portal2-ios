@@ -15,7 +15,7 @@
       "bundleIdentifier": "com.nicholasdominici.portal2",
       "developerName": "Nicholas Dominici",
       "subtitle": "Portal 2 for iPhone and iPad",
-      "localizedDescription": "Play Portal 2 on your iPhone or iPad.\n\nSign in with Steam inside the app to download your own copy, or import your game files from the Files app. Includes touch controls, gyro aiming, save states, and Bluetooth/USB controller support.\n\nYou must own Portal 2 on Steam. No game files are included. Not affiliated with Valve.",
+      "localizedDescription": "Play Portal 2 on your iPhone or iPad.\n\nSign in with Steam inside the app to download your own copy, or import your game files from the Files app. Includes touch controls, gyro aiming, haptics, and Bluetooth/USB controller support.\n\nYou must own Portal 2 on Steam. No game files are included. Not affiliated with Valve.",
       "iconURL": "https://raw.githubusercontent.com/NicholasDominici/portal2-ios/main/docs/images/app-icon.png",
       "tintColor": "#00A8FF",
       "category": "games",
@@ -33,14 +33,13 @@
       ],
       "versions": [
         {
-          "version": "1.0",
-          "buildVersion": "1",
-          "marketingVersion": "0.1.1-ios",
-          "date": "2026-12-10T00:35:56Z",
-          "localizedDescription": "Initial AltStore release (v0.1.1-ios). Includes sideloading fixes and improved stability.",
-          "downloadURL": "https://github.com/NicholasDominici/portal2-ios/releases/download/v0.1.1-ios/Portal2-iOS-unsigned.ipa",
-          "size": 103163553,
-          "sha256": "fc994672e47ea130c10ce88a187c5116e10cb6b449d37fb6cde506131778bbe8",
+          "version": "0.1.2",
+          "buildVersion": "2",
+          "date": "2026-12-16T23:04:22Z",
+          "localizedDescription": "Integrated touch, gyro, and iOS settings directly into Portal 2's in-game Options menu, removed the extra overlay menu, and enabled haptics by default.",
+          "downloadURL": "https://github.com/NicholasDominici/portal2-ios/releases/download/v0.1.2-ios/Portal2-iOS-unsigned.ipa",
+          "size": 103123269,
+          "sha256": "35a8f48adce3c0a312e56fbd55dd3329b8e54154b52385eae79b62968851327a",
           "minOSVersion": "17.0"
         }
       ],

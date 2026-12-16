@@ -82,21 +82,15 @@ void p2_haptics_init(void) {
     if (g_inited) return;
     g_inited = YES;
     g_coreHapticsSupported = CHHapticEngine.capabilitiesForHardware.supportsHaptics;
-    NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:kP2HapticsPrefKey];
-    if (getenv("P2_HAPTICS")) {
-        g_enabled = rt_ios_env_flag("P2_HAPTICS", 1) != 0;
-    } else if (saved) {
-        g_enabled = saved.boolValue;
-    } else {
-        g_enabled = YES;
-    }
+    // Haptics are always enabled on iOS.
+    g_enabled = YES;
     if (!g_fallbackLight) {
         g_fallbackLight = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
         g_fallbackMedium = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
     }
-    if (g_enabled && g_coreHapticsSupported) ensure_engine();
-    fprintf(stderr, "[ios] haptics: %s (CoreHaptics=%s)\n",
-            g_enabled ? "on" : "off", g_coreHapticsSupported ? "yes" : "fallback");
+    if (g_coreHapticsSupported) ensure_engine();
+    fprintf(stderr, "[ios] haptics: on (CoreHaptics=%s)\n",
+            g_coreHapticsSupported ? "yes" : "fallback");
 }
 
 BOOL p2_haptics_supported(void) {
@@ -106,16 +100,14 @@ BOOL p2_haptics_supported(void) {
 
 BOOL p2_haptics_enabled(void) {
     p2_haptics_init();
-    return g_enabled;
+    return YES;
 }
 
 void p2_haptics_set_enabled(BOOL enabled) {
+    (void)enabled;
     p2_haptics_init();
-    g_enabled = enabled;
-    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:kP2HapticsPrefKey];
-    setenv("P2_HAPTICS", enabled ? "1" : "0", 1);
-    if (!enabled) stop_engine();
-    else if (g_coreHapticsSupported) ensure_engine();
+    g_enabled = YES;
+    if (g_coreHapticsSupported) ensure_engine();
 }
 
 void p2_haptics_prepare(void) {

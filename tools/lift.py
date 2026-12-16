@@ -1622,6 +1622,14 @@ NATIVE_OVERRIDES = {
     # partie, sv.edicts est déjà à zéro alors que des entités appellent encore
     # NetworkStateChanged : l'adresse calculée part dans le vide (voir native.c).
     ('engine.so', 0x586930): ('rt_native_change_accessor', 'CHANGE_ACCESSOR', CHANGE_ACCESSOR),
+    # iOS in-game Portal 2 VGUI Options integration (runtime/ios/p2_vgui_options.c;
+    # no-op on macOS where TARGET_OS_IPHONE is 0).
+    ('client.so', 0xcce420): ('rt_native_p2_options_cmd', 'IOS_OPTIONS', '5589e557565381ec9c0000008b750c'),
+    ('client.so', 0xc77be0): ('rt_native_p2_ctl_apply', 'IOS_OPTIONS', '5383ec108b5c2418ff74241c53e8'),
+    ('client.so', 0xc78350): ('rt_native_p2_ctl_cmd', 'IOS_OPTIONS', '5589e557565383ec348b750c'),
+    ('client.so', 0xccee90): ('rt_native_p2_ios_apply', 'IOS_OPTIONS', '5381ec200100008b9c2428010000ffb4'),
+    ('client.so', 0xcce7f0): ('rt_native_p2_ios_cmd', 'IOS_OPTIONS', '5756538b7c24108b742414e8'),
+    ('client.so', 0xcce880): ('rt_native_p2_ios_key', 'IOS_OPTIONS', '5589e557565383ec2c8b750c8b7d088d'),
 }
 
 

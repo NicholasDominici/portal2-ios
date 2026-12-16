@@ -24,7 +24,6 @@
 #include <string.h>
 #include "d3d9_bridge.h"
 #include "metal_ios.h"
-#include "p2_savestates.h"
 #include "power_ios.h"
 #include "settings.h"
 
@@ -36,48 +35,6 @@ void rt_ios_request_frame_rate(void);  // gl_ios.m
 int rt_renderer_request(const char *value);   // runtime/d3d9.c
 _Atomic int rt_ios_metal_active;   // une image présentée par Direct3D 9 (compteur : « METAL »)
 static void presented(void) { ++rt_ios_frames; rt_ios_metal_active = 1; }
-
-typedef struct {
-    uint32_t Format, Type, Usage, Pool, MultiSampleType, MultiSampleQuality, Width, Height;
-} P2D3DSurfaceDesc;
-
-static void before_present_capture(void *device) {
-    if (!device || !p2_ss_capture_wanted()) return;
-    void *back = NULL;
-    typedef int32_t (*GetBackBufferFn)(void *, uint32_t, uint32_t, uint32_t, void **);
-    typedef int32_t (*GetDescFn)(void *, P2D3DSurfaceDesc *);
-    typedef int32_t (*CreatePlainFn)(void *, uint32_t, uint32_t, uint32_t, uint32_t, void **, void *);
-    typedef int32_t (*GetFrontFn)(void *, uint32_t, void *);
-    typedef int32_t (*LockRectFn)(void *, D3d9HostLocked *, const void *, uint32_t);
-    typedef int32_t (*UnlockRectFn)(void *);
-    typedef uint32_t (*ReleaseFn)(void *);
-
-    GetBackBufferFn get_bb = (GetBackBufferFn)D3D9_VTBL(device)[D3D9_SLOT_IDirect3DDevice9_GetBackBuffer];
-    if (get_bb(device, 0, 0, 0 /* D3DBACKBUFFER_TYPE_MONO */, &back) < 0 || !back) return;
-
-    P2D3DSurfaceDesc desc = {0};
-    GetDescFn get_desc = (GetDescFn)D3D9_VTBL(back)[D3D9_SLOT_IDirect3DSurface9_GetDesc];
-    int32_t hr = get_desc(back, &desc);
-    ((ReleaseFn)D3D9_VTBL(back)[D3D9_SLOT_IUnknown_Release])(back);
-    if (hr < 0 || desc.Width == 0 || desc.Height == 0) return;
-
-    // mtld3d backbuffer_surface_format is always D3DFMT_A8R8G8B8 (21) or D3DFMT_X8R8G8B8 (22).
-    uint32_t fmt = (desc.Format == 21u) ? 21u : 22u;
-    void *sys = NULL;
-    CreatePlainFn create_plain = (CreatePlainFn)D3D9_VTBL(device)[D3D9_SLOT_IDirect3DDevice9_CreateOffscreenPlainSurface];
-    if (create_plain(device, desc.Width, desc.Height, fmt, 2u /* D3DPOOL_SYSTEMMEM */, &sys, NULL) < 0 || !sys) return;
-
-    GetFrontFn get_front = (GetFrontFn)D3D9_VTBL(device)[D3D9_SLOT_IDirect3DDevice9_GetFrontBufferData];
-    if (get_front(device, 0, sys) >= 0) {
-        D3d9HostLocked lr = {0};
-        LockRectFn lock_rect = (LockRectFn)D3D9_VTBL(sys)[D3D9_SLOT_IDirect3DSurface9_LockRect];
-        if (lock_rect(sys, &lr, NULL, 0x10u /* D3DLOCK_READONLY */) >= 0 && lr.pBits && lr.Pitch >= (int32_t)(desc.Width * 4u)) {
-            p2_ss_capture_submit_rgba((const uint8_t *)lr.pBits, (int)desc.Width, (int)desc.Height, lr.Pitch, 0, 1);
-            ((UnlockRectFn)D3D9_VTBL(sys)[D3D9_SLOT_IDirect3DSurface9_UnlockRect])(sys);
-        }
-    }
-    ((ReleaseFn)D3D9_VTBL(sys)[D3D9_SLOT_IUnknown_Release])(sys);
-}
 // libd3d9metal.a n'est liée dans l'exécutable qu'avec tools/build_ios.py
 // --d3d9metal, qui définit alors RT_D3D9METAL_STATIC pour ce fichier (et pour
 // runtime/d3d9.c). Sans elle, annoncer Metal ferait retomber src/main.c sur
@@ -165,7 +122,7 @@ int rt_ios_metal_prepare(void) {
         }
     }
     rt_d3d9_on_present = presented;
-    rt_d3d9_before_present = before_present_capture;
+    rt_d3d9_before_present = NULL;
     return 1;
 }
 

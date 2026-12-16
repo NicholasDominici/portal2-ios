@@ -20,8 +20,7 @@ typedef NS_ENUM(NSInteger, P2Btn) {
     P2_BTN_ZOOM,         // Middle Click (+zoom) — top of right thumb diamond
     P2_BTN_BLUE,         // Left Click (+attack)  — top-left Blue Portal trigger
     P2_BTN_ORANGE,       // Right Click (+attack2)— top-right Orange Portal trigger
-    P2_BTN_SAVE,         // Tap F6 (Quick Save) / Hold 0.55s F9 (Quick Load) — top-center left
-    P2_BTN_PAUSE,        // Escape (Pause) — top-center right
+    P2_BTN_PAUSE,        // Escape (Pause) — top-center
     P2_BTN_COUNT
 };
 
@@ -48,12 +47,10 @@ typedef struct {
     CGFloat lookRingR;
     CGFloat lookKnobR;
 
-    // Top shoulder portal triggers & center system pills
+    // Top shoulder portal triggers & centered pause pill
     CGRect blueRect;
     CGRect orangeRect;
-    CGRect saveRect;
     CGRect pauseRect;
-    CGRect gearRect;
 
     BOOL hideControls;
     BOOL crouchLatched;
@@ -72,8 +69,7 @@ typedef struct {
            lookOffset:(CGPoint)lookOffset
              lookHeld:(BOOL)lookHeld
        controlsHidden:(BOOL)controlsHidden
-        crouchLatched:(BOOL)crouchLatched
-     saveHoldProgress:(CGFloat)saveHoldProgress;
+        crouchLatched:(BOOL)crouchLatched;
 @end
 
 NS_ASSUME_NONNULL_END

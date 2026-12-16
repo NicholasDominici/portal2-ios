@@ -4,6 +4,9 @@
 #include "rt.h"
 #include "posix.h"
 #include "modules.h"
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -109,4 +112,61 @@ int rt_native_change_accessor(CPU *c, uint32_t entry) {
     }
     rt_return(c);
     return 1;
+}
+
+#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+int p2_vgui_options_on_command(CPU *c, uint32_t entry);
+int p2_vgui_controller_apply_scheme(CPU *c, uint32_t entry);
+int p2_vgui_controller_on_command(CPU *c, uint32_t entry);
+int p2_vgui_ios_options_apply_scheme(CPU *c, uint32_t entry);
+int p2_vgui_ios_options_on_command(CPU *c, uint32_t entry);
+int p2_vgui_ios_options_on_keycode(CPU *c, uint32_t entry);
+#endif
+
+int rt_native_p2_options_cmd(CPU *c, uint32_t entry) {
+#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+    return p2_vgui_options_on_command(c, entry);
+#else
+    (void)c; (void)entry; return 0;
+#endif
+}
+
+int rt_native_p2_ctl_apply(CPU *c, uint32_t entry) {
+#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+    return p2_vgui_controller_apply_scheme(c, entry);
+#else
+    (void)c; (void)entry; return 0;
+#endif
+}
+
+int rt_native_p2_ctl_cmd(CPU *c, uint32_t entry) {
+#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+    return p2_vgui_controller_on_command(c, entry);
+#else
+    (void)c; (void)entry; return 0;
+#endif
+}
+
+int rt_native_p2_ios_apply(CPU *c, uint32_t entry) {
+#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+    return p2_vgui_ios_options_apply_scheme(c, entry);
+#else
+    (void)c; (void)entry; return 0;
+#endif
+}
+
+int rt_native_p2_ios_cmd(CPU *c, uint32_t entry) {
+#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+    return p2_vgui_ios_options_on_command(c, entry);
+#else
+    (void)c; (void)entry; return 0;
+#endif
+}
+
+int rt_native_p2_ios_key(CPU *c, uint32_t entry) {
+#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+    return p2_vgui_ios_options_on_keycode(c, entry);
+#else
+    (void)c; (void)entry; return 0;
+#endif
 }
