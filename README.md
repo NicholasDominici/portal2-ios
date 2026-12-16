@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/NicholasDominici/portal2-ios/actions/workflows/ci.yml/badge.svg)](https://github.com/NicholasDominici/portal2-ios/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/NicholasDominici/portal2-ios?label=Download%20IPA)](https://github.com/NicholasDominici/portal2-ios/releases/latest)
-[![Add to AltStore](https://img.shields.io/badge/AltStore%20Classic-Add%20Source-00A8FF)](https://altstore.io/source/raw.githubusercontent.com/NicholasDominici/portal2-ios/main/altstore-source.json?app=com.nicholasdominici.portal2)
+[![Install on AltStore](https://img.shields.io/badge/AltStore-Install%20App-00A8FF?logo=apple&logoColor=white)](https://altstore.io/source/raw.githubusercontent.com/NicholasDominici/portal2-ios/main/altstore-source.json?app=com.nicholasdominici.portal2)
 
 Native Apple Silicon static recompilation of **Portal 2** (plus Half-Life 2, Portal, and macOS Portal Stories: Mel) with Direct3D 9 on Metal graphics, in-app Steam library download & Files import, a flat Aperture Laboratories iPhone & iPhone Duo DS-mode gamepad, trackball swipe-to-look aiming.
 
@@ -10,9 +10,11 @@ This is NOT an emulator.  The Linux x86 binaries are statically lifted to C and 
 
 ## Quick Install (iPhone, iPad, & iPhone Duo)
 
+[![Install on AltStore](https://img.shields.io/badge/Install%20on-AltStore-00A8FF?style=for-the-badge&logo=apple&logoColor=white)](https://altstore.io/source/raw.githubusercontent.com/NicholasDominici/portal2-ios/main/altstore-source.json?app=com.nicholasdominici.portal2)
+
 ### Step 1: Install the app
 
-- **AltStore Classic Source (Recommended):** **[Add to AltStore](https://altstore.io/source/raw.githubusercontent.com/NicholasDominici/portal2-ios/main/altstore-source.json?app=com.nicholasdominici.portal2)**, or add the source URL in AltStore / SideStore:
+- **AltStore Classic (Recommended):** Tap **[Install on AltStore](https://altstore.io/source/raw.githubusercontent.com/NicholasDominici/portal2-ios/main/altstore-source.json?app=com.nicholasdominici.portal2)** on your iPhone/iPad, or add the source URL in AltStore / SideStore:
   ```text
   https://raw.githubusercontent.com/NicholasDominici/portal2-ios/main/altstore-source.json
   ```
